@@ -1,3 +1,5 @@
+{ self, ... }:
+
 {
   flake.modules.kubernetes.gateway =
     {
@@ -29,7 +31,7 @@
 
             helm.releases.traefik = {
               chart = charts.traefik.traefik;
-              values = {
+              values = (self.lib.performanceFavoredPodSpec { "app.kubernetes.io/name" = "traefik"; }) // {
                 providers = {
                   kubernetesCRD.enabled = true;
                   kubernetesIngress.enabled = false;

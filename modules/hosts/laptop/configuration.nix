@@ -40,6 +40,9 @@
               }
             ];
           };
+          k3s.nodeLabels = [
+            "node.vansleen.dev/tier=performance"
+          ];
           tailscale = {
             authKeyFile = if-using-sops config.sops.secrets.tailscale_authkey.path;
             tailscale-up-extra-args = [
@@ -75,11 +78,12 @@
         };
 
         services = {
-          ## when laptop idles, all open terminals get broadcasted a
-          ## "system suspending NOW" message. This configures logind
-          ## not to broadcast this message.
           logind.settings = {
             Login = {
+              HandleLidSwitchExternalPower = lib.mkIf config.services.k3s.enable "ignore";
+              ## when laptop idles, all open terminals get broadcasted a
+              ## "system suspending NOW" message. This configures logind
+              ## not to broadcast this message.
               WallMessage = false;
             };
           };

@@ -24,6 +24,14 @@ in
           helm.releases.longhorn = {
             chart = charts.longhorn.longhorn;
             values = {
+              csi = {
+                podAntiAffinityPreset = "hard";
+                attacherReplicaCount = 2;
+                provisionerReplicaCount = 2;
+                resizerReplicaCount = 2;
+                snapshotterReplicaCount = 2;
+              };
+
               defaultSettings = {
                 defaultDataPath = "/var/lib/longhorn";
                 replicaAutoBalance = "disabled";
