@@ -4,6 +4,7 @@ let
   namespace = "dns";
   secret-name = "pihole-webpassword";
   dhcp = true;
+  recursive = false; # must be false when pi traffic is routed via mullvad tailscale exit-node
 in
 {
   flake.modules.nixos.k3s-pihole =
@@ -29,14 +30,24 @@ in
           ];
           services.resolved.enable = false;
 
-          networking.firewall = {
-            allowedTCPPorts = lib.mkForce [ 53 ];
-            allowedUDPPorts = lib.mkForce (
-              [
-                53 # dns
-              ]
-              ++ lib.optionals dhcp [ 67 ]
-            );
+          networking = {
+            interfaces.end0.ipv4.addresses = [
+              {
+                address = "192.168.1.2";
+                prefixLength = 24;
+              }
+            ];
+            defaultGateway = "192.168.1.1";
+
+            firewall = {
+              allowedTCPPorts = lib.mkForce [ 53 ];
+              allowedUDPPorts = lib.mkForce (
+                [
+                  53 # dns
+                ]
+                ++ lib.optionals dhcp [ 67 ]
+              );
+            };
           };
 
           system.activationScripts.mk-pihole-persist-dirs.text = /* sh */ ''
@@ -78,14 +89,26 @@ in
               configMaps.unbound-conf.data."unbound.conf" = ''
                 server:
                   username: "" # for nix-built image
+                  chroot: ""
                   port: 15335
                   interface: 127.0.0.1
                   access-control: 127.0.0.0/8 allow
 
-                  # Tailscale LoadBalancer IP for Service/gateway/traefik.
-                  # Check with: kubectl -n gateway get svc traefik -o wide
-                  local-zone: "vansleen.dev." redirect
-                  local-data: "vansleen.dev. 300 IN A 100.104.245.35"
+                  module-config: "validator iterator"
+                  auto-trust-anchor-file: /var/lib/unbound/root.key
+                  harden-glue: yes
+                  harden-dnssec-stripped: yes
+                  harden-below-nxdomain: yes
+                  trust-anchor-signaling: yes
+                  aggressive-nsec: yes
+                  domain-insecure: "${self.constants.tailscale-domain}"
+                  so-sndbuf: 0
+                  private-address: 10.0.0.0/8
+                  private-address: 172.16.0.0/12
+                  private-address: 192.168.0.0/16
+                  private-address: 169.254.0.0/16
+                  private-address: fd00::/8
+                  private-address: fe80::/10
 
                   qname-minimisation: yes
                   edns-buffer-size: 1232
@@ -118,11 +141,13 @@ in
                   name: "${self.constants.tailscale-domain}"
                   forward-addr: 100.100.100.100
 
-                forward-zone:
-                  name: "."
-                  forward-tls-upstream: yes
-                  forward-addr: 194.242.2.3@853#adblock.dns.mullvad.net
-                  forward-addr: 1.1.1.1@853#one.one.one.one
+                ${lib.optionalString (!recursive) ''
+                  forward-zone:
+                    name: "."
+                    forward-tls-upstream: yes
+                    forward-first: no
+                    forward-addr: 194.242.2.3@853#adblock.dns.mullvad.net
+                ''}
               '';
 
               httpRoutes.pihole.spec = lib.mkIf config.modules.gateway.enable {
@@ -191,14 +216,18 @@ in
                           PIHOLE_INTERFACE.value = "end0";
                           FTLCONF_dns_upstreams.value = "127.0.0.1#15335";
                           FTLCONF_webserver_port.value = "18080";
-                          FTLCONF_dns_dnssec.value = "false";
+                          FTLCONF_dns_dnssec.value = "false"; # handled by unbound
                           FTLCONF_dns_listeningMode.value = "all";
                           FTLCONF_webserver_session_timeout.value = "${toString (14 * 24 * 60 * 60)}";
                           FTLCONF_dhcp_active.value = lib.mkIf dhcp "true";
                           FTLCONF_dhcp_start.value = "192.168.1.10";
                           FTLCONF_dhcp_end.value = "192.168.1.150";
                           FTLCONF_dhcp_router.value = "192.168.1.1";
+                          FTLCONF_dhcp_logging.value = "true";
                           FTLCONF_misc_nice.value = "-20";
+                          FTLCONF_files_log_ftl.value = "/var/log/pihole/FTL.log";
+                          FTLCONF_files_log_dnsmasq.value = "/var/log/pihole/pihole.log";
+                          FTLCONF_files_log_webserver.value = "/var/log/pihole/webserver.log";
                         };
                         envFrom = [
                           { secretRef.name = secret-name; }
@@ -229,9 +258,12 @@ in
                         imagePullPolicy = "IfNotPresent";
 
                         ports.unbound.containerPort = 15335;
-                        volumeMounts."/etc/unbound/unbound.conf" = {
-                          name = "unbound-conf";
-                          subPath = "unbound.conf";
+                        volumeMounts = {
+                          "/etc/unbound/unbound.conf" = {
+                            name = "unbound-conf";
+                            subPath = "unbound.conf";
+                          };
+                          "/var/lib/unbound".name = "unbound-state";
                         };
                       };
                       unbound-exporter = {
@@ -257,6 +289,10 @@ in
                         type = "DirectoryOrCreate";
                       };
                       unbound-conf.configMap.name = "unbound-conf";
+                      unbound-state.hostPath = {
+                        path = "/var/lib/unbound";
+                        type = "DirectoryOrCreate";
+                      };
                     };
                   };
                 };
