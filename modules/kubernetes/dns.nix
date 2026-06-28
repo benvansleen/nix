@@ -86,7 +86,7 @@ in
             createNamespace = true;
 
             resources = {
-              configMaps.unbound-conf.data."unbound.conf" = ''
+              configMaps.unbound-conf.data."unbound.conf" = /* yaml */ ''
                 server:
                   username: "" # for nix-built image
                   chroot: ""
@@ -141,7 +141,7 @@ in
                   name: "${self.constants.tailscale-domain}"
                   forward-addr: 100.100.100.100
 
-                ${lib.optionalString (!recursive) ''
+                ${lib.optionalString (!recursive) /* yaml */ ''
                   forward-zone:
                     name: "."
                     forward-tls-upstream: yes
