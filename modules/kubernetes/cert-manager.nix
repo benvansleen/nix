@@ -46,6 +46,9 @@ in
       config =
         let
           cfg = config.modules.cert-manager;
+          removeHelmHooks = builtins.filter (
+            object: !(lib.hasAttrByPath [ "metadata" "annotations" "helm.sh/hook" ] object)
+          );
           ignoreWebhookFailure =
             object:
             if
@@ -76,7 +79,7 @@ in
                 dns01RecursiveNameservers = "1.1.1.1:53,8.8.8.8:53";
                 dns01RecursiveNameserversOnly = true;
               };
-              transformer = map ignoreWebhookFailure;
+              transformer = objects: map ignoreWebhookFailure (removeHelmHooks objects);
             };
 
             resources.clusterIssuers.letsencrypt-cloudflare.spec.acme = {

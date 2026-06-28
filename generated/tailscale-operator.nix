@@ -486,6 +486,14 @@ let
     "tailscale.com.v1alpha1.DNSConfigSpecNameserverPod" = {
 
       options = {
+        "affinity" = mkOption {
+          description = "If specified, applies affinity rules to the pods deployed by the DNSConfig resource.";
+          type = types.nullOr (submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinity");
+        };
+        "nodeSelector" = mkOption {
+          description = "If specified, applies node selector rules to the pods deployed by the DNSConfig resource.";
+          type = types.nullOr (types.attrsOf types.str);
+        };
         "tolerations" = mkOption {
           description = "If specified, applies tolerations to the pods deployed by the DNSConfig resource.";
           type = types.nullOr (
@@ -495,10 +503,883 @@ let
       };
 
       config = {
+        "affinity" = mkOverride 1002 null;
+        "nodeSelector" = mkOverride 1002 null;
         "tolerations" = mkOverride 1002 null;
       };
 
     };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinity" = {
+
+      options = {
+        "nodeAffinity" = mkOption {
+          description = "Describes node affinity scheduling rules for the pod.";
+          type = types.nullOr (
+            submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinity"
+          );
+        };
+        "podAffinity" = mkOption {
+          description = "Describes pod affinity scheduling rules (e.g. co-locate this pod in the same node, zone, etc. as some other pod(s)).";
+          type = types.nullOr (
+            submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinity"
+          );
+        };
+        "podAntiAffinity" = mkOption {
+          description = "Describes pod anti-affinity scheduling rules (e.g. avoid putting this pod in the same node, zone, etc. as some other pod(s)).";
+          type = types.nullOr (
+            submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinity"
+          );
+        };
+      };
+
+      config = {
+        "nodeAffinity" = mkOverride 1002 null;
+        "podAffinity" = mkOverride 1002 null;
+        "podAntiAffinity" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinity" = {
+
+      options = {
+        "preferredDuringSchedulingIgnoredDuringExecution" = mkOption {
+          description = "The scheduler will prefer to schedule pods to nodes that satisfy\nthe affinity expressions specified by this field, but it may choose\na node that violates one or more of the expressions. The node that is\nmost preferred is the one with the greatest sum of weights, i.e.\nfor each node that meets all of the scheduling requirements (resource\nrequest, requiredDuringScheduling affinity expressions, etc.),\ncompute a sum by iterating through the elements of this field and adding\n\"weight\" to the sum if the node matches the corresponding matchExpressions; the\nnode(s) with the highest sum are the most preferred.";
+          type = types.nullOr (
+            types.listOf (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityPreferredDuringSchedulingIgnoredDuringExecution"
+            )
+          );
+        };
+        "requiredDuringSchedulingIgnoredDuringExecution" = mkOption {
+          description = "If the affinity requirements specified by this field are not met at\nscheduling time, the pod will not be scheduled onto the node.\nIf the affinity requirements specified by this field cease to be met\nat some point during pod execution (e.g. due to an update), the system\nmay or may not try to eventually evict the pod from its node.";
+          type = types.nullOr (
+            submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityRequiredDuringSchedulingIgnoredDuringExecution"
+          );
+        };
+      };
+
+      config = {
+        "preferredDuringSchedulingIgnoredDuringExecution" = mkOverride 1002 null;
+        "requiredDuringSchedulingIgnoredDuringExecution" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityPreferredDuringSchedulingIgnoredDuringExecution" =
+      {
+
+        options = {
+          "preference" = mkOption {
+            description = "A node selector term, associated with the corresponding weight.";
+            type = submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityPreferredDuringSchedulingIgnoredDuringExecutionPreference";
+          };
+          "weight" = mkOption {
+            description = "Weight associated with matching the corresponding nodeSelectorTerm, in the range 1-100.";
+            type = types.int;
+          };
+        };
+
+        config = { };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityPreferredDuringSchedulingIgnoredDuringExecutionPreference" =
+      {
+
+        options = {
+          "matchExpressions" = mkOption {
+            description = "A list of node selector requirements by node's labels.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityPreferredDuringSchedulingIgnoredDuringExecutionPreferenceMatchExpressions"
+              )
+            );
+          };
+          "matchFields" = mkOption {
+            description = "A list of node selector requirements by node's fields.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityPreferredDuringSchedulingIgnoredDuringExecutionPreferenceMatchFields"
+              )
+            );
+          };
+        };
+
+        config = {
+          "matchExpressions" = mkOverride 1002 null;
+          "matchFields" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityPreferredDuringSchedulingIgnoredDuringExecutionPreferenceMatchExpressions" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "The label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "Represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists, DoesNotExist. Gt, and Lt.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "An array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. If the operator is Gt or Lt, the values\narray must have a single element, which will be interpreted as an integer.\nThis array is replaced during a strategic merge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityPreferredDuringSchedulingIgnoredDuringExecutionPreferenceMatchFields" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "The label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "Represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists, DoesNotExist. Gt, and Lt.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "An array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. If the operator is Gt or Lt, the values\narray must have a single element, which will be interpreted as an integer.\nThis array is replaced during a strategic merge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityRequiredDuringSchedulingIgnoredDuringExecution" =
+      {
+
+        options = {
+          "nodeSelectorTerms" = mkOption {
+            description = "Required. A list of node selector terms. The terms are ORed.";
+            type = types.listOf (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityRequiredDuringSchedulingIgnoredDuringExecutionNodeSelectorTerms"
+            );
+          };
+        };
+
+        config = { };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityRequiredDuringSchedulingIgnoredDuringExecutionNodeSelectorTerms" =
+      {
+
+        options = {
+          "matchExpressions" = mkOption {
+            description = "A list of node selector requirements by node's labels.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityRequiredDuringSchedulingIgnoredDuringExecutionNodeSelectorTermsMatchExpressions"
+              )
+            );
+          };
+          "matchFields" = mkOption {
+            description = "A list of node selector requirements by node's fields.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityRequiredDuringSchedulingIgnoredDuringExecutionNodeSelectorTermsMatchFields"
+              )
+            );
+          };
+        };
+
+        config = {
+          "matchExpressions" = mkOverride 1002 null;
+          "matchFields" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityRequiredDuringSchedulingIgnoredDuringExecutionNodeSelectorTermsMatchExpressions" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "The label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "Represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists, DoesNotExist. Gt, and Lt.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "An array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. If the operator is Gt or Lt, the values\narray must have a single element, which will be interpreted as an integer.\nThis array is replaced during a strategic merge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityNodeAffinityRequiredDuringSchedulingIgnoredDuringExecutionNodeSelectorTermsMatchFields" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "The label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "Represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists, DoesNotExist. Gt, and Lt.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "An array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. If the operator is Gt or Lt, the values\narray must have a single element, which will be interpreted as an integer.\nThis array is replaced during a strategic merge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinity" = {
+
+      options = {
+        "preferredDuringSchedulingIgnoredDuringExecution" = mkOption {
+          description = "The scheduler will prefer to schedule pods to nodes that satisfy\nthe affinity expressions specified by this field, but it may choose\na node that violates one or more of the expressions. The node that is\nmost preferred is the one with the greatest sum of weights, i.e.\nfor each node that meets all of the scheduling requirements (resource\nrequest, requiredDuringScheduling affinity expressions, etc.),\ncompute a sum by iterating through the elements of this field and adding\n\"weight\" to the sum if the node has pods which matches the corresponding podAffinityTerm; the\nnode(s) with the highest sum are the most preferred.";
+          type = types.nullOr (
+            types.listOf (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecution"
+            )
+          );
+        };
+        "requiredDuringSchedulingIgnoredDuringExecution" = mkOption {
+          description = "If the affinity requirements specified by this field are not met at\nscheduling time, the pod will not be scheduled onto the node.\nIf the affinity requirements specified by this field cease to be met\nat some point during pod execution (e.g. due to a pod label update), the\nsystem may or may not try to eventually evict the pod from its node.\nWhen there are multiple elements, the lists of nodes corresponding to each\npodAffinityTerm are intersected, i.e. all terms must be satisfied.";
+          type = types.nullOr (
+            types.listOf (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecution"
+            )
+          );
+        };
+      };
+
+      config = {
+        "preferredDuringSchedulingIgnoredDuringExecution" = mkOverride 1002 null;
+        "requiredDuringSchedulingIgnoredDuringExecution" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecution" =
+      {
+
+        options = {
+          "podAffinityTerm" = mkOption {
+            description = "Required. A pod affinity term, associated with the corresponding weight.";
+            type = submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTerm";
+          };
+          "weight" = mkOption {
+            description = "weight associated with matching the corresponding podAffinityTerm,\nin the range 1-100.";
+            type = types.int;
+          };
+        };
+
+        config = { };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTerm" =
+      {
+
+        options = {
+          "labelSelector" = mkOption {
+            description = "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.";
+            type = types.nullOr (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermLabelSelector"
+            );
+          };
+          "matchLabelKeys" = mkOption {
+            description = "MatchLabelKeys is a set of pod label keys to select which pods will\nbe taken into consideration. The keys are used to lookup values from the\nincoming pod labels, those key-value labels are merged with `labelSelector` as `key in (value)`\nto select the group of existing pods which pods will be taken into consideration\nfor the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming\npod labels will be ignored. The default value is empty.\nThe same key is forbidden to exist in both matchLabelKeys and labelSelector.\nAlso, matchLabelKeys cannot be set when labelSelector isn't set.";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "mismatchLabelKeys" = mkOption {
+            description = "MismatchLabelKeys is a set of pod label keys to select which pods will\nbe taken into consideration. The keys are used to lookup values from the\nincoming pod labels, those key-value labels are merged with `labelSelector` as `key notin (value)`\nto select the group of existing pods which pods will be taken into consideration\nfor the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming\npod labels will be ignored. The default value is empty.\nThe same key is forbidden to exist in both mismatchLabelKeys and labelSelector.\nAlso, mismatchLabelKeys cannot be set when labelSelector isn't set.";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "namespaceSelector" = mkOption {
+            description = "A label query over the set of namespaces that the term applies to.\nThe term is applied to the union of the namespaces selected by this field\nand the ones listed in the namespaces field.\nnull selector and null or empty namespaces list means \"this pod's namespace\".\nAn empty selector ({}) matches all namespaces.";
+            type = types.nullOr (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermNamespaceSelector"
+            );
+          };
+          "namespaces" = mkOption {
+            description = "namespaces specifies a static list of namespace names that the term applies to.\nThe term is applied to the union of the namespaces listed in this field\nand the ones selected by namespaceSelector.\nnull or empty namespaces list and null namespaceSelector means \"this pod's namespace\".";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "topologyKey" = mkOption {
+            description = "This pod should be co-located (affinity) or not co-located (anti-affinity) with the pods matching\nthe labelSelector in the specified namespaces, where co-located is defined as running on a node\nwhose value of the label with key topologyKey matches that of any node on which any of the\nselected pods is running.\nEmpty topologyKey is not allowed.";
+            type = types.str;
+          };
+        };
+
+        config = {
+          "labelSelector" = mkOverride 1002 null;
+          "matchLabelKeys" = mkOverride 1002 null;
+          "mismatchLabelKeys" = mkOverride 1002 null;
+          "namespaceSelector" = mkOverride 1002 null;
+          "namespaces" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermLabelSelector" =
+      {
+
+        options = {
+          "matchExpressions" = mkOption {
+            description = "matchExpressions is a list of label selector requirements. The requirements are ANDed.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermLabelSelectorMatchExpressions"
+              )
+            );
+          };
+          "matchLabels" = mkOption {
+            description = "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.";
+            type = types.nullOr (types.attrsOf types.str);
+          };
+        };
+
+        config = {
+          "matchExpressions" = mkOverride 1002 null;
+          "matchLabels" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermLabelSelectorMatchExpressions" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "key is the label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermNamespaceSelector" =
+      {
+
+        options = {
+          "matchExpressions" = mkOption {
+            description = "matchExpressions is a list of label selector requirements. The requirements are ANDed.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermNamespaceSelectorMatchExpressions"
+              )
+            );
+          };
+          "matchLabels" = mkOption {
+            description = "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.";
+            type = types.nullOr (types.attrsOf types.str);
+          };
+        };
+
+        config = {
+          "matchExpressions" = mkOverride 1002 null;
+          "matchLabels" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermNamespaceSelectorMatchExpressions" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "key is the label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecution" =
+      {
+
+        options = {
+          "labelSelector" = mkOption {
+            description = "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.";
+            type = types.nullOr (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelector"
+            );
+          };
+          "matchLabelKeys" = mkOption {
+            description = "MatchLabelKeys is a set of pod label keys to select which pods will\nbe taken into consideration. The keys are used to lookup values from the\nincoming pod labels, those key-value labels are merged with `labelSelector` as `key in (value)`\nto select the group of existing pods which pods will be taken into consideration\nfor the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming\npod labels will be ignored. The default value is empty.\nThe same key is forbidden to exist in both matchLabelKeys and labelSelector.\nAlso, matchLabelKeys cannot be set when labelSelector isn't set.";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "mismatchLabelKeys" = mkOption {
+            description = "MismatchLabelKeys is a set of pod label keys to select which pods will\nbe taken into consideration. The keys are used to lookup values from the\nincoming pod labels, those key-value labels are merged with `labelSelector` as `key notin (value)`\nto select the group of existing pods which pods will be taken into consideration\nfor the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming\npod labels will be ignored. The default value is empty.\nThe same key is forbidden to exist in both mismatchLabelKeys and labelSelector.\nAlso, mismatchLabelKeys cannot be set when labelSelector isn't set.";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "namespaceSelector" = mkOption {
+            description = "A label query over the set of namespaces that the term applies to.\nThe term is applied to the union of the namespaces selected by this field\nand the ones listed in the namespaces field.\nnull selector and null or empty namespaces list means \"this pod's namespace\".\nAn empty selector ({}) matches all namespaces.";
+            type = types.nullOr (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionNamespaceSelector"
+            );
+          };
+          "namespaces" = mkOption {
+            description = "namespaces specifies a static list of namespace names that the term applies to.\nThe term is applied to the union of the namespaces listed in this field\nand the ones selected by namespaceSelector.\nnull or empty namespaces list and null namespaceSelector means \"this pod's namespace\".";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "topologyKey" = mkOption {
+            description = "This pod should be co-located (affinity) or not co-located (anti-affinity) with the pods matching\nthe labelSelector in the specified namespaces, where co-located is defined as running on a node\nwhose value of the label with key topologyKey matches that of any node on which any of the\nselected pods is running.\nEmpty topologyKey is not allowed.";
+            type = types.str;
+          };
+        };
+
+        config = {
+          "labelSelector" = mkOverride 1002 null;
+          "matchLabelKeys" = mkOverride 1002 null;
+          "mismatchLabelKeys" = mkOverride 1002 null;
+          "namespaceSelector" = mkOverride 1002 null;
+          "namespaces" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelector" =
+      {
+
+        options = {
+          "matchExpressions" = mkOption {
+            description = "matchExpressions is a list of label selector requirements. The requirements are ANDed.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelectorMatchExpressions"
+              )
+            );
+          };
+          "matchLabels" = mkOption {
+            description = "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.";
+            type = types.nullOr (types.attrsOf types.str);
+          };
+        };
+
+        config = {
+          "matchExpressions" = mkOverride 1002 null;
+          "matchLabels" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelectorMatchExpressions" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "key is the label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionNamespaceSelector" =
+      {
+
+        options = {
+          "matchExpressions" = mkOption {
+            description = "matchExpressions is a list of label selector requirements. The requirements are ANDed.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionNamespaceSelectorMatchExpressions"
+              )
+            );
+          };
+          "matchLabels" = mkOption {
+            description = "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.";
+            type = types.nullOr (types.attrsOf types.str);
+          };
+        };
+
+        config = {
+          "matchExpressions" = mkOverride 1002 null;
+          "matchLabels" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionNamespaceSelectorMatchExpressions" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "key is the label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinity" = {
+
+      options = {
+        "preferredDuringSchedulingIgnoredDuringExecution" = mkOption {
+          description = "The scheduler will prefer to schedule pods to nodes that satisfy\nthe anti-affinity expressions specified by this field, but it may choose\na node that violates one or more of the expressions. The node that is\nmost preferred is the one with the greatest sum of weights, i.e.\nfor each node that meets all of the scheduling requirements (resource\nrequest, requiredDuringScheduling anti-affinity expressions, etc.),\ncompute a sum by iterating through the elements of this field and subtracting\n\"weight\" from the sum if the node has pods which matches the corresponding podAffinityTerm; the\nnode(s) with the highest sum are the most preferred.";
+          type = types.nullOr (
+            types.listOf (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecution"
+            )
+          );
+        };
+        "requiredDuringSchedulingIgnoredDuringExecution" = mkOption {
+          description = "If the anti-affinity requirements specified by this field are not met at\nscheduling time, the pod will not be scheduled onto the node.\nIf the anti-affinity requirements specified by this field cease to be met\nat some point during pod execution (e.g. due to a pod label update), the\nsystem may or may not try to eventually evict the pod from its node.\nWhen there are multiple elements, the lists of nodes corresponding to each\npodAffinityTerm are intersected, i.e. all terms must be satisfied.";
+          type = types.nullOr (
+            types.listOf (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecution"
+            )
+          );
+        };
+      };
+
+      config = {
+        "preferredDuringSchedulingIgnoredDuringExecution" = mkOverride 1002 null;
+        "requiredDuringSchedulingIgnoredDuringExecution" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecution" =
+      {
+
+        options = {
+          "podAffinityTerm" = mkOption {
+            description = "Required. A pod affinity term, associated with the corresponding weight.";
+            type = submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTerm";
+          };
+          "weight" = mkOption {
+            description = "weight associated with matching the corresponding podAffinityTerm,\nin the range 1-100.";
+            type = types.int;
+          };
+        };
+
+        config = { };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTerm" =
+      {
+
+        options = {
+          "labelSelector" = mkOption {
+            description = "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.";
+            type = types.nullOr (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermLabelSelector"
+            );
+          };
+          "matchLabelKeys" = mkOption {
+            description = "MatchLabelKeys is a set of pod label keys to select which pods will\nbe taken into consideration. The keys are used to lookup values from the\nincoming pod labels, those key-value labels are merged with `labelSelector` as `key in (value)`\nto select the group of existing pods which pods will be taken into consideration\nfor the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming\npod labels will be ignored. The default value is empty.\nThe same key is forbidden to exist in both matchLabelKeys and labelSelector.\nAlso, matchLabelKeys cannot be set when labelSelector isn't set.";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "mismatchLabelKeys" = mkOption {
+            description = "MismatchLabelKeys is a set of pod label keys to select which pods will\nbe taken into consideration. The keys are used to lookup values from the\nincoming pod labels, those key-value labels are merged with `labelSelector` as `key notin (value)`\nto select the group of existing pods which pods will be taken into consideration\nfor the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming\npod labels will be ignored. The default value is empty.\nThe same key is forbidden to exist in both mismatchLabelKeys and labelSelector.\nAlso, mismatchLabelKeys cannot be set when labelSelector isn't set.";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "namespaceSelector" = mkOption {
+            description = "A label query over the set of namespaces that the term applies to.\nThe term is applied to the union of the namespaces selected by this field\nand the ones listed in the namespaces field.\nnull selector and null or empty namespaces list means \"this pod's namespace\".\nAn empty selector ({}) matches all namespaces.";
+            type = types.nullOr (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermNamespaceSelector"
+            );
+          };
+          "namespaces" = mkOption {
+            description = "namespaces specifies a static list of namespace names that the term applies to.\nThe term is applied to the union of the namespaces listed in this field\nand the ones selected by namespaceSelector.\nnull or empty namespaces list and null namespaceSelector means \"this pod's namespace\".";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "topologyKey" = mkOption {
+            description = "This pod should be co-located (affinity) or not co-located (anti-affinity) with the pods matching\nthe labelSelector in the specified namespaces, where co-located is defined as running on a node\nwhose value of the label with key topologyKey matches that of any node on which any of the\nselected pods is running.\nEmpty topologyKey is not allowed.";
+            type = types.str;
+          };
+        };
+
+        config = {
+          "labelSelector" = mkOverride 1002 null;
+          "matchLabelKeys" = mkOverride 1002 null;
+          "mismatchLabelKeys" = mkOverride 1002 null;
+          "namespaceSelector" = mkOverride 1002 null;
+          "namespaces" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermLabelSelector" =
+      {
+
+        options = {
+          "matchExpressions" = mkOption {
+            description = "matchExpressions is a list of label selector requirements. The requirements are ANDed.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermLabelSelectorMatchExpressions"
+              )
+            );
+          };
+          "matchLabels" = mkOption {
+            description = "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.";
+            type = types.nullOr (types.attrsOf types.str);
+          };
+        };
+
+        config = {
+          "matchExpressions" = mkOverride 1002 null;
+          "matchLabels" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermLabelSelectorMatchExpressions" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "key is the label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermNamespaceSelector" =
+      {
+
+        options = {
+          "matchExpressions" = mkOption {
+            description = "matchExpressions is a list of label selector requirements. The requirements are ANDed.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermNamespaceSelectorMatchExpressions"
+              )
+            );
+          };
+          "matchLabels" = mkOption {
+            description = "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.";
+            type = types.nullOr (types.attrsOf types.str);
+          };
+        };
+
+        config = {
+          "matchExpressions" = mkOverride 1002 null;
+          "matchLabels" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityPreferredDuringSchedulingIgnoredDuringExecutionPodAffinityTermNamespaceSelectorMatchExpressions" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "key is the label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecution" =
+      {
+
+        options = {
+          "labelSelector" = mkOption {
+            description = "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.";
+            type = types.nullOr (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelector"
+            );
+          };
+          "matchLabelKeys" = mkOption {
+            description = "MatchLabelKeys is a set of pod label keys to select which pods will\nbe taken into consideration. The keys are used to lookup values from the\nincoming pod labels, those key-value labels are merged with `labelSelector` as `key in (value)`\nto select the group of existing pods which pods will be taken into consideration\nfor the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming\npod labels will be ignored. The default value is empty.\nThe same key is forbidden to exist in both matchLabelKeys and labelSelector.\nAlso, matchLabelKeys cannot be set when labelSelector isn't set.";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "mismatchLabelKeys" = mkOption {
+            description = "MismatchLabelKeys is a set of pod label keys to select which pods will\nbe taken into consideration. The keys are used to lookup values from the\nincoming pod labels, those key-value labels are merged with `labelSelector` as `key notin (value)`\nto select the group of existing pods which pods will be taken into consideration\nfor the incoming pod's pod (anti) affinity. Keys that don't exist in the incoming\npod labels will be ignored. The default value is empty.\nThe same key is forbidden to exist in both mismatchLabelKeys and labelSelector.\nAlso, mismatchLabelKeys cannot be set when labelSelector isn't set.";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "namespaceSelector" = mkOption {
+            description = "A label query over the set of namespaces that the term applies to.\nThe term is applied to the union of the namespaces selected by this field\nand the ones listed in the namespaces field.\nnull selector and null or empty namespaces list means \"this pod's namespace\".\nAn empty selector ({}) matches all namespaces.";
+            type = types.nullOr (
+              submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecutionNamespaceSelector"
+            );
+          };
+          "namespaces" = mkOption {
+            description = "namespaces specifies a static list of namespace names that the term applies to.\nThe term is applied to the union of the namespaces listed in this field\nand the ones selected by namespaceSelector.\nnull or empty namespaces list and null namespaceSelector means \"this pod's namespace\".";
+            type = types.nullOr (types.listOf types.str);
+          };
+          "topologyKey" = mkOption {
+            description = "This pod should be co-located (affinity) or not co-located (anti-affinity) with the pods matching\nthe labelSelector in the specified namespaces, where co-located is defined as running on a node\nwhose value of the label with key topologyKey matches that of any node on which any of the\nselected pods is running.\nEmpty topologyKey is not allowed.";
+            type = types.str;
+          };
+        };
+
+        config = {
+          "labelSelector" = mkOverride 1002 null;
+          "matchLabelKeys" = mkOverride 1002 null;
+          "mismatchLabelKeys" = mkOverride 1002 null;
+          "namespaceSelector" = mkOverride 1002 null;
+          "namespaces" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelector" =
+      {
+
+        options = {
+          "matchExpressions" = mkOption {
+            description = "matchExpressions is a list of label selector requirements. The requirements are ANDed.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelectorMatchExpressions"
+              )
+            );
+          };
+          "matchLabels" = mkOption {
+            description = "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.";
+            type = types.nullOr (types.attrsOf types.str);
+          };
+        };
+
+        config = {
+          "matchExpressions" = mkOverride 1002 null;
+          "matchLabels" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelectorMatchExpressions" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "key is the label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecutionNamespaceSelector" =
+      {
+
+        options = {
+          "matchExpressions" = mkOption {
+            description = "matchExpressions is a list of label selector requirements. The requirements are ANDed.";
+            type = types.nullOr (
+              types.listOf (
+                submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecutionNamespaceSelectorMatchExpressions"
+              )
+            );
+          };
+          "matchLabels" = mkOption {
+            description = "matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels\nmap is equivalent to an element of matchExpressions, whose key field is \"key\", the\noperator is \"In\", and the values array contains only \"value\". The requirements are ANDed.";
+            type = types.nullOr (types.attrsOf types.str);
+          };
+        };
+
+        config = {
+          "matchExpressions" = mkOverride 1002 null;
+          "matchLabels" = mkOverride 1002 null;
+        };
+
+      };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecutionNamespaceSelectorMatchExpressions" =
+      {
+
+        options = {
+          "key" = mkOption {
+            description = "key is the label key that the selector applies to.";
+            type = types.str;
+          };
+          "operator" = mkOption {
+            description = "operator represents a key's relationship to a set of values.\nValid operators are In, NotIn, Exists and DoesNotExist.";
+            type = types.str;
+          };
+          "values" = mkOption {
+            description = "values is an array of string values. If the operator is In or NotIn,\nthe values array must be non-empty. If the operator is Exists or DoesNotExist,\nthe values array must be empty. This array is replaced during a strategic\nmerge patch.";
+            type = types.nullOr (types.listOf types.str);
+          };
+        };
+
+        config = {
+          "values" = mkOverride 1002 null;
+        };
+
+      };
     "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodTolerations" = {
 
       options = {

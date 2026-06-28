@@ -35,10 +35,29 @@
             rev = "v1.20.2";
             hash = "sha256-JbQcRPPgjlvcOxnYID3zJq5CAqigI7HbbwHm5S+9r4E";
           };
-          crds = [
+          crdFiles = [
             "deploy/crds/cert-manager.io_certificates.yaml"
             "deploy/crds/cert-manager.io_clusterissuers.yaml"
             "deploy/crds/cert-manager.io_issuers.yaml"
+          ];
+        };
+        "generators/gateway-api" = inputs'.nixidy.packages.generators.fromCRD {
+          name = "gateway-api";
+          src = pkgs.fetchFromGitHub {
+            owner = "kubernetes-sigs";
+            repo = "gateway-api";
+            rev = "v1.5.1";
+            hash = "sha256-mWMvJG6esOqDBSbhExvt7L3ZTiQUOfeRBohew/m67A0=";
+          };
+          crdFiles = [
+            "config/crd/experimental/gateway.networking.k8s.io_backendtlspolicies.yaml"
+            "config/crd/experimental/gateway.networking.k8s.io_gatewayclasses.yaml"
+            "config/crd/experimental/gateway.networking.k8s.io_gateways.yaml"
+            "config/crd/experimental/gateway.networking.k8s.io_grpcroutes.yaml"
+            "config/crd/experimental/gateway.networking.k8s.io_httproutes.yaml"
+            "config/crd/experimental/gateway.networking.k8s.io_referencegrants.yaml"
+            "config/crd/experimental/gateway.networking.k8s.io_tcproutes.yaml"
+            "config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml"
           ];
         };
         "generators/traefik" = inputs'.nixidy.packages.generators.fromChartCRD {
@@ -66,6 +85,7 @@
 
               cat ${self'.packages."generators/tailscale"} > generated/tailscale-operator.nix
               cat ${self'.packages."generators/cert-manager"} > generated/cert-manager.nix
+              cat ${self'.packages."generators/gateway-api"} > generated/gateway-api.nix
               cat ${self'.packages."generators/traefik"} > generated/traefik.nix
             '').outPath;
         };

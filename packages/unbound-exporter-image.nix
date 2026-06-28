@@ -6,7 +6,7 @@
 
 dockerTools.buildLayeredImage {
   name = "unbound-exporter";
-  tag = "latest";
+  tag = prometheus-unbound-exporter.version;
   config.Entrypoint = [
     (lib.getExe prometheus-unbound-exporter)
   ];

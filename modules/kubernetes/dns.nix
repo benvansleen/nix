@@ -4,6 +4,15 @@ let
   namespace = "dns";
   secret-name = "pihole-webpassword";
   dhcp = true;
+  /*
+    Pi-hole is the only DHCP authority for this LAN, but only for IPv4.
+
+    Keep IPv6 disabled on the router unless/until IPv6 router advertisements
+    and DNS are managed deliberately. If the router still advertises IPv6 while
+    Pi-hole owns IPv4 DHCP, phones can wake from sleep with stale or inconsistent
+    IPv6 routing/DNS state: they stay associated to Wi-Fi, but traffic appears
+    broken until reconnecting forces fresh network state.
+  */
   recursive = false; # must be false when pi traffic is routed via mullvad tailscale exit-node
 in
 {

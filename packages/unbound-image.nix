@@ -28,7 +28,7 @@ let
 in
 dockerTools.buildLayeredImage {
   name = "unbound";
-  tag = "latest";
+  tag = unbound.version;
   contents = [
     cacert
     dockerTools.caCertificates
