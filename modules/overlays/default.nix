@@ -34,6 +34,7 @@
         pkg:
         builtins.elem (lib.getName pkg) [
           "copilot-language-server"
+          "replace" # 5/17/26: required by `neovim.hosts.neovide`
           "keymapp"
           "zsh-abbr"
         ];

@@ -63,7 +63,7 @@ in
                 ];
               };
 
-              configMaps.prometheus.data."prometheus.yml" = ''
+              configMaps.prometheus.data."prometheus.yml" = /* yaml */ ''
                 global:
                   scrape_interval: 15s
 
@@ -98,7 +98,7 @@ in
               '';
 
               configMaps = {
-                grafana-datasources.data."datasources.yml" = ''
+                grafana-datasources.data."datasources.yml" = /* yaml */ ''
                   apiVersion: 1
 
                   datasources:
@@ -110,7 +110,7 @@ in
                 '';
                 grafana-config = {
                   metadata.name = "grafana-config";
-                  data."grafana.ini" = ''
+                  data."grafana.ini" = /* ini */ ''
                     [auth]
                     disable_login_form = true
                     disable_signout_menu = true
@@ -205,7 +205,7 @@ in
                   spec = {
                     accessModes = [ "ReadWriteOnce" ];
                     storageClassName = "longhorn";
-                    resources.requests.storage = "1Gi";
+                    resources.requests.storage = "10Gi";
                   };
                 };
               };

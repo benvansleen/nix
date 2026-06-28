@@ -161,7 +161,6 @@ in
                 hostnames = [ "pihole.vansleen.dev" ];
                 rules = [
                   {
-                    name = "root-redirect";
                     matches = [
                       {
                         path = {
@@ -184,7 +183,6 @@ in
                     ];
                   }
                   {
-                    name = "backend";
                     backendRefs = [
                       {
                         name = "pihole-web";
@@ -214,20 +212,21 @@ in
                         env = {
                           TZ.value = "America/New_York";
                           PIHOLE_INTERFACE.value = "end0";
-                          FTLCONF_dns_upstreams.value = "127.0.0.1#15335";
-                          FTLCONF_webserver_port.value = "18080";
-                          FTLCONF_dns_dnssec.value = "false"; # handled by unbound
-                          FTLCONF_dns_listeningMode.value = "all";
-                          FTLCONF_webserver_session_timeout.value = "${toString (14 * 24 * 60 * 60)}";
+                          FTLCONF_database_MAXDBDAYS.value = "14";
                           FTLCONF_dhcp_active.value = lib.mkIf dhcp "true";
                           FTLCONF_dhcp_start.value = "192.168.1.10";
                           FTLCONF_dhcp_end.value = "192.168.1.150";
                           FTLCONF_dhcp_router.value = "192.168.1.1";
                           FTLCONF_dhcp_logging.value = "true";
-                          FTLCONF_misc_nice.value = "-20";
+                          FTLCONF_dns_upstreams.value = "127.0.0.1#15335";
+                          FTLCONF_dns_dnssec.value = "false"; # handled by unbound
+                          FTLCONF_dns_listeningMode.value = "all";
                           FTLCONF_files_log_ftl.value = "/var/log/pihole/FTL.log";
                           FTLCONF_files_log_dnsmasq.value = "/var/log/pihole/pihole.log";
                           FTLCONF_files_log_webserver.value = "/var/log/pihole/webserver.log";
+                          FTLCONF_misc_nice.value = "-20";
+                          FTLCONF_webserver_port.value = "18080";
+                          FTLCONF_webserver_session_timeout.value = "${toString (14 * 24 * 60 * 60)}";
                         };
                         envFrom = [
                           { secretRef.name = secret-name; }

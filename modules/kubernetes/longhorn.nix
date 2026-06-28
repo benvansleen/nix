@@ -23,6 +23,9 @@ in
 
           helm.releases.longhorn = {
             chart = charts.longhorn.longhorn;
+            transformer = builtins.filter (
+              object: !(lib.hasAttrByPath [ "metadata" "annotations" "helm.sh/hook" ] object)
+            );
             values = {
               csi = {
                 podAntiAffinityPreset = "hard";
