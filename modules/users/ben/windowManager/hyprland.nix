@@ -81,7 +81,7 @@
           # bind = $mainMod, D, exec, wofi --show drun
           "$mainMod, D, exec, nwggrid -server -o 0.7 -n 3"
           "$mainMod, P, pseudo, # dwindle"
-          "$mainMod, I, togglesplit, # dwindle"
+          # "$mainMod, I, togglesplit, # dwindle"
           ''$mainMod SHIFT, S, exec, grim -g "''$(slurp)" - | swappy -f -''
           # "$mainMod, B, exec, ~/.local/bin/eww open-many bar-0 bar-1 bar-2 --toggle"
 
@@ -211,7 +211,7 @@
         };
 
         dwindle = {
-          pseudotile = true; # master switch for pseudotiling. Enabling is bound to mainMod + P in the keybinds section below
+          # pseudotile = true; # master switch for pseudotiling. Enabling is bound to mainMod + P in the keybinds section below
           preserve_split = true; # you probably want this
           force_split = 2;
         };
