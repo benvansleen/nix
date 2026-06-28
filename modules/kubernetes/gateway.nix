@@ -21,6 +21,7 @@
         in
         lib.mkIf cfg.enable {
           nixidy.applicationImports = [
+            ../../generated/gateway-api.nix
             ../../generated/traefik.nix
           ]
           ++ lib.optionals config.modules.cert-manager.enable [ ../../generated/cert-manager.nix ];

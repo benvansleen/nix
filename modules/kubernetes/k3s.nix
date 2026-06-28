@@ -7,7 +7,6 @@
       imports = with self.modules.kubernetes; [
         cert-manager
         descheduler
-        gateway-api
         gateway
         longhorn
         monitoring
@@ -34,7 +33,6 @@
       modules = {
         cert-manager.enable = true;
         descheduler.enable = true;
-        gateway-api.enable = true;
         gateway.enable = true;
         longhorn.enable = true;
         monitoring.enable = true;
