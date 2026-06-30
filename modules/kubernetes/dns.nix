@@ -170,6 +170,7 @@ in
                 hostnames = [ "pihole.vansleen.dev" ];
                 rules = [
                   {
+                    name = "root-admin-rewrite";
                     matches = [
                       {
                         path = {
@@ -180,18 +181,22 @@ in
                     ];
                     filters = [
                       {
-                        type = "RequestRedirect";
-                        requestRedirect = {
-                          path = {
-                            type = "ReplaceFullPath";
-                            replaceFullPath = "/admin/";
-                          };
-                          statusCode = 302;
+                        type = "URLRewrite";
+                        urlRewrite.path = {
+                          type = "ReplaceFullPath";
+                          replaceFullPath = "/admin/";
                         };
+                      }
+                    ];
+                    backendRefs = [
+                      {
+                        name = "pihole-web";
+                        port = 80;
                       }
                     ];
                   }
                   {
+                    name = "catch-all";
                     backendRefs = [
                       {
                         name = "pihole-web";
