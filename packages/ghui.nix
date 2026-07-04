@@ -59,7 +59,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
 
         outputHashAlgo = "sha256";
         outputHashMode = "recursive";
-        outputHash = "sha256-pD941VGUY3gt+CHNPhsce1MqsXUbgmE435itwNtO3xo=";
+        outputHash = "sha256-ux2PR8PzeYB3KUlF07Og0oEKIRmFZw0xWbPQvaf8c2w=";
         dontCheckForBrokenSymlinks = true;
       };
 

@@ -36,6 +36,9 @@ in
           # keep using the Pi's port 53 directly.
           modules.tailscale.tailscale-up-extra-args = [
             "--accept-dns=true"
+            # use exit node for internet traffic, but preserve direct local LAN access to enable serving as
+            # local DHCP & DNS
+            "--exit-node-allow-lan-access"
           ];
           services.resolved.enable = false;
 
@@ -155,7 +158,10 @@ in
                     name: "."
                     forward-tls-upstream: yes
                     forward-first: no
-                    forward-addr: 194.242.2.3@853#adblock.dns.mullvad.net
+                    forward-addr: 1.1.1.1@853#cloudflare-dns.com
+                    forward-addr: 8.8.8.8@853#dns.google
+                    forward-addr: 9.9.9.9@853#dns.quad9.net
+                    forward-addr: 194.242.2.3@853#dns.mullvad.net
                 ''}
               '';
 
@@ -231,6 +237,9 @@ in
                           FTLCONF_dhcp_start.value = "192.168.1.10";
                           FTLCONF_dhcp_end.value = "192.168.1.150";
                           FTLCONF_dhcp_router.value = "192.168.1.1";
+                          FTLCONF_dhcp_netmask.value = "255.255.255.0";
+                          FTLCONF_dhcp_leaseTime.value = "24h";
+                          FTLCONF_dhcp_multiDNS.value = "false";
                           FTLCONF_dhcp_logging.value = "true";
                           FTLCONF_dns_upstreams.value = "127.0.0.1#15335";
                           FTLCONF_dns_dnssec.value = "false"; # handled by unbound
