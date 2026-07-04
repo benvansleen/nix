@@ -1,4 +1,9 @@
-{ moduleWithSystem, self, ... }:
+{
+  moduleWithSystem,
+  self,
+  lib,
+  ...
+}:
 
 {
   flake.modules.homeManager.ben-git = moduleWithSystem (
@@ -10,7 +15,7 @@
       ];
 
       config = {
-        home.packages = [
+        home.packages = lib.mkIf (system != "x86_64-linux") [
           self.packages.${system}.ghui
         ];
       };

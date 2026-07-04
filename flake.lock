@@ -872,6 +872,7 @@
         ],
         "plugins-direnv-nvim": "plugins-direnv-nvim",
         "plugins-foldtext-nvim": "plugins-foldtext-nvim",
+        "plugins-lisette-nvim": "plugins-lisette-nvim",
         "plugins-telescope-cmdline-nvim": "plugins-telescope-cmdline-nvim",
         "plugins-telescope-egrepify-nvim": "plugins-telescope-egrepify-nvim",
         "pre-commit-hooks": [
@@ -883,14 +884,17 @@
         "wrappers": "wrappers"
       },
       "locked": {
-        "lastModified": 1777399771,
-        "narHash": "sha256-qnlHlYga+JoWNhoQ7QdEQJ/8FLRszchYi+AldU7c+TI=",
-        "path": "/home/ben/.config/nvim",
-        "type": "path"
+        "lastModified": 1783186688,
+        "narHash": "sha256-Wak7Lx7HgqrWlV1HiEI9VgvNXLeU6TLmO7C8a0pWRu0=",
+        "owner": "benvansleen",
+        "repo": "nvim",
+        "rev": "04604fbf9b8b7d6db359c6fa1a806ce84d3bf553",
+        "type": "github"
       },
       "original": {
-        "path": "/home/ben/.config/nvim",
-        "type": "path"
+        "owner": "benvansleen",
+        "repo": "nvim",
+        "type": "github"
       }
     },
     "opencode": {
@@ -982,6 +986,22 @@
       "original": {
         "owner": "OXY2DEV",
         "repo": "foldtext.nvim",
+        "type": "github"
+      }
+    },
+    "plugins-lisette-nvim": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1779054830,
+        "narHash": "sha256-XivTjV3rsiUG+W0dNRX1DPfiRU3+3zuO/5rL2cNHBhs=",
+        "owner": "ivov",
+        "repo": "lisette",
+        "rev": "b84010dbb7cf163921bf09f0fb4bdf2fbd28ac95",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ivov",
+        "repo": "lisette",
         "type": "github"
       }
     },

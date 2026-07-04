@@ -2,7 +2,7 @@
 
 {
   flake-file.inputs.nvim = {
-    url = "github:benvansleen/nvim/migrate-to-nix-wrapper-modules";
+    url = "github:benvansleen/nvim";
     # url = "path:/home/ben/.config/nvim";
     inputs = {
       nixpkgs.follows = "nixpkgs";
