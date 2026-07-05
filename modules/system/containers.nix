@@ -49,6 +49,9 @@
             };
           };
 
+          ## necessary for running k3d on podman
+          systemd.services."user@".serviceConfig.Delegate = "cpu cpuset io memory pids";
+
           environment.systemPackages = with pkgs; [
             nixos-container
             podman-compose

@@ -10,10 +10,6 @@
 
     config = {
       nixpkgs.hostPlatform.system = "aarch64-linux";
-
-      boot.kernel.sysctl = {
-        "vm.mmap_rnd_bits" = 18;
-      };
     };
   };
 }

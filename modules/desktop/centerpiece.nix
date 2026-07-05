@@ -12,7 +12,7 @@
 
   flake.modules.homeManager.centerpiece = moduleWithSystem (
     { system, ... }:
-    { lib, ... }:
+    { osConfig, lib, ... }:
     let
       available = builtins.hasAttr system inputs.centerpiece.hmModules;
     in
@@ -21,7 +21,7 @@
         inputs.centerpiece.hmModules.x86_64-linux.default
       ];
 
-      config = lib.mkIf available {
+      config = lib.mkIf (available && osConfig.machine.desktop) {
         programs = {
           centerpiece = {
             enable = true;

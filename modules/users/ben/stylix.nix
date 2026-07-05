@@ -11,6 +11,7 @@
       stylix = {
         enable = osConfig.machine.desktop;
         autoEnable = true;
+        overlays.enable = false;
         image = ./wallpapers/pensacola-beach-dimmed.png;
         base16Scheme = "${pkgs.base16-schemes}/share/themes/gruvbox-material-dark-hard.yaml";
         fonts.sizes = {

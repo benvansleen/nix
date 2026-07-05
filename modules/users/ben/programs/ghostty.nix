@@ -4,6 +4,7 @@
   flake.modules.homeManager.ben-ghostty =
     {
       config,
+      osConfig,
       lib,
       ...
     }:
@@ -13,7 +14,7 @@
     {
       imports = [ self.modules.homeManager.ghostty ];
 
-      config = {
+      config = lib.mkIf osConfig.machine.desktop {
         xdg.configFile = {
           "ghostty/shaders" = {
             source = fetchGit {

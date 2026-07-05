@@ -65,6 +65,7 @@
   flake.modules.homeManager.firefox =
     {
       config,
+      osConfig,
       pkgs,
       lib,
       ...
@@ -82,7 +83,7 @@
         let
           cfg = config.modules.firefox;
         in
-        {
+        lib.mkIf osConfig.machine.desktop {
           persist.directories = with config.xdg; [
             ".mozilla"
             "${cacheHome}/mozilla"

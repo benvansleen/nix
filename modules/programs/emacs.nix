@@ -2,6 +2,7 @@
   flake.modules.homeManager.emacs =
     {
       config,
+      osConfig,
       pkgs,
       lib,
       ...
@@ -99,7 +100,7 @@
               );
           };
         in
-        {
+        lib.mkIf osConfig.machine.desktop {
           programs.emacs = {
             enable = true;
             package = emacs;

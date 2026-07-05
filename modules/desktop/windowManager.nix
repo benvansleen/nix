@@ -12,6 +12,7 @@
   flake.modules.homeManager.windowManager =
     {
       config,
+      osConfig,
       pkgs,
       lib,
       ...
@@ -35,7 +36,7 @@
           cfg = config.modules.windowManager;
           startSystemdService = service: "systemctl --user start --now ${service}.service";
         in
-        {
+        lib.mkIf osConfig.machine.desktop {
           modules.gnome-xterm-compat.terminal = cfg.terminal;
 
           home.pointerCursor = {

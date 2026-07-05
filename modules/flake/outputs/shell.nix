@@ -4,11 +4,12 @@
       self',
       config,
       pkgs,
+      lib,
       ...
     }:
     {
       devShells.default = pkgs.mkShell {
-        packages = [
+        packages = lib.flatten [
           config.pre-commit.settings.enabledPackages
           self'.packages.nixidy
         ];

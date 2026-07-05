@@ -36,7 +36,7 @@
         let
           cfg = config.modules.ollama-copilot;
         in
-        {
+        lib.mkIf osConfig.machine.desktop {
           persist.directories = [
             config.services.ollama.environmentVariables.OLLAMA_MODELS
           ];

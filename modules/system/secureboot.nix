@@ -15,7 +15,6 @@
       imports = [ inputs.lanzaboote.nixosModules.default ];
 
       boot = {
-        bootspec.enable = true;
         loader = {
           ## replaced by lanzaboote
           systemd-boot.enable = lib.mkForce false;

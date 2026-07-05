@@ -9,8 +9,9 @@
     {
       options.modules.gnome-xterm-compat = with lib; {
         terminal = mkOption {
-          type = types.package;
+          type = with types; nullOr package;
           description = "terminal emulator to link to `xterm`";
+          default = null;
         };
       };
 
@@ -18,7 +19,7 @@
         let
           cfg = config.modules.gnome-xterm-compat;
         in
-        {
+        lib.mkIf (cfg.terminal != null) {
           home.packages = [
             (pkgs.writeShellScriptBin "xterm" ''
               ${lib.getExe cfg.terminal} "$@"
