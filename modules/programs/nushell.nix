@@ -29,6 +29,7 @@
             git = true;
             icons = "auto";
           };
+          fzf.enableNushellIntegration = false;
           starship.enableNushellIntegration = config.programs.starship.enable;
           zoxide = {
             enable = true;
@@ -59,7 +60,7 @@
               # du = "${getExe dust}";
             };
 
-            envFile.text = ''
+            envFile.text = /* nu */ ''
               $env.PROMPT_INDICATOR_VI_INSERT = " "
               $env.PROMPT_INDICATOR_VI_NORMAL = "  "
             '';
