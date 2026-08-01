@@ -1185,11 +1185,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1777395670,
-        "narHash": "sha256-oSt6InEi3WItbWPOBWSZZIxQz3VHSyteA8poRJjvQLA=",
+        "lastModified": 1785601811,
+        "narHash": "sha256-tTY9cd14vU4SGoMmDiH6XvgfjxUoISkv9xeion7/D/0=",
         "ref": "refs/heads/master",
-        "rev": "331962b164463888bfbb04b0544493235c4e635c",
-        "revCount": 42,
+        "rev": "0d62039c70dbd12860fc9c3629db0147aafa118f",
+        "revCount": 43,
         "type": "git",
         "url": "ssh://git@github.com/benvansleen/secrets.git"
       },
