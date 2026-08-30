@@ -76,6 +76,52 @@ let
           wrapped = finalType;
         };
       };
+
+    # Numeric bounds.
+    withMinimum =
+      min: base:
+      lib.types.addCheck base (x: x >= min)
+      // {
+        description = "${base.description} (minimum ${toString min})";
+      };
+    withMaximum =
+      max: base:
+      lib.types.addCheck base (x: x <= max)
+      // {
+        description = "${base.description} (maximum ${toString max})";
+      };
+    withExclusiveMinimum =
+      min: base:
+      lib.types.addCheck base (x: x > min)
+      // {
+        description = "${base.description} (exclusive minimum ${toString min})";
+      };
+    withExclusiveMaximum =
+      max: base:
+      lib.types.addCheck base (x: x < max)
+      // {
+        description = "${base.description} (exclusive maximum ${toString max})";
+      };
+    withMultipleOf =
+      m: base:
+      lib.types.addCheck base (x: mod x m == 0)
+      // {
+        description = "${base.description} (multiple of ${toString m})";
+      };
+
+    # String constraints.
+    withMinLength =
+      n: base:
+      lib.types.addCheck base (x: stringLength x >= n)
+      // {
+        description = "${base.description} (min length ${toString n})";
+      };
+    withMaxLength =
+      n: base:
+      lib.types.addCheck base (x: stringLength x <= n)
+      // {
+        description = "${base.description} (max length ${toString n})";
+      };
   };
 
   mkOptionDefault = mkOverride 1001;
@@ -106,8 +152,7 @@ let
   submoduleOf =
     ref:
     types.submodule (
-      { name, ... }:
-      {
+      { name, ... }: {
         options = definitions."${ref}".options or { };
         config = definitions."${ref}".config or { };
       }
@@ -116,8 +161,7 @@ let
   globalSubmoduleOf =
     ref:
     types.submodule (
-      { name, ... }:
-      {
+      { name, ... }: {
         options = config.definitions."${ref}".options or { };
         config = config.definitions."${ref}".config or { };
       }
@@ -155,8 +199,7 @@ let
       apiVersion = if group == "core" then version else "${group}/${version}";
     in
     types.submodule (
-      { name, ... }:
-      {
+      { name, ... }: {
         inherit (definitions."${ref}") options;
 
         imports = getDefaults resource group version kind;
@@ -238,7 +281,7 @@ let
         };
         "replicas" = mkOption {
           description = "Replicas specifies how many devices to create. Set this to enable\nhigh availability for app connectors, subnet routers, or exit nodes.\nhttps://tailscale.com/kb/1115/high-availability. Defaults to 1.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "subnetRouter" = mkOption {
           description = "SubnetRouter defines subnet routes that the Connector device should\nexpose to tailnet as a Tailscale subnet router.\nhttps://tailscale.com/kb/1019/subnets/\nIf this field is unset, the device does not get configured as a Tailscale subnet router.\nThis field is mutually exclusive with the appConnector field.";
@@ -346,23 +389,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -448,7 +495,7 @@ let
         };
         "replicas" = mkOption {
           description = "Replicas specifies how many Pods to create. Defaults to 1.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "service" = mkOption {
           description = "Service configuration.";
@@ -1456,23 +1503,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -1493,6 +1544,201 @@ let
       config = {
         "ip" = mkOverride 1002 null;
       };
+
+    };
+    "tailscale.com.v1alpha1.PeerRelay" = {
+
+      options = {
+        "apiVersion" = mkOption {
+          description = "APIVersion defines the versioned schema of this representation of an object.\nServers should convert recognized schemas to the latest internal value, and\nmay reject unrecognized values.\nMore info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources";
+          type = types.nullOr types.str;
+        };
+        "kind" = mkOption {
+          description = "Kind is a string value representing the REST resource this object represents.\nServers may infer this from the endpoint the client submits requests to.\nCannot be updated.\nIn CamelCase.\nMore info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds";
+          type = types.nullOr types.str;
+        };
+        "metadata" = mkOption {
+          description = "Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata";
+          type = globalSubmoduleOf "io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta";
+        };
+        "spec" = mkOption {
+          description = "Spec describes the desired state of the PeerRelay.\nMore info:\nhttps://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status";
+          type = submoduleOf "tailscale.com.v1alpha1.PeerRelaySpec";
+        };
+        "status" = mkOption {
+          description = "Status describes the status of the PeerRelay. This is set\nand managed by the Tailscale operator.";
+          type = types.nullOr (submoduleOf "tailscale.com.v1alpha1.PeerRelayStatus");
+        };
+      };
+
+      config = {
+        "apiVersion" = mkOverride 1002 null;
+        "kind" = mkOverride 1002 null;
+        "status" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.PeerRelaySpec" = {
+
+      options = {
+        "aws" = mkOption {
+          description = "AWS contains configuration for pinning each replica to a specific AWS Elastic IP and subnet. Only meaningful\nwhen running on EKS with the AWS Load Balancer Controller. When set, the per-replica values override any\naws-load-balancer-eip-allocations or aws-load-balancer-subnets values supplied via spec.service.annotations.\n\nLeave this unset unless the peer relays must be reachable on addresses you control. Pinning a subnet\nconfines a replica's load balancer to that subnet's availability zone, and an AWS Network Load Balancer\nonly forwards to targets in a zone that is enabled on it, so a replica whose pod is scheduled into any\nother zone stops receiving traffic. Setting this field therefore also requires pinning the pods to the\nmatching zone with a ProxyClass, as described on ElasticIPs. Without this field the AWS Load Balancer\nController instead provisions each load balancer across every zone it discovers, and the operator turns on\ncross-zone load balancing so the replica is reachable wherever it happens to be scheduled, with no\nscheduling constraints needed.";
+          type = types.nullOr (submoduleOf "tailscale.com.v1alpha1.PeerRelaySpecAws");
+        };
+        "hostnamePrefix" = mkOption {
+          description = "HostnamePrefix specifies the hostname prefix for each\nreplica. Each device will have the integer number\nfrom its StatefulSet pod appended to this prefix to form the full hostname.\nHostnamePrefix can contain lower case letters, numbers and dashes, it\nmust not start with a dash and must be between 1 and 62 characters long.";
+          type = types.nullOr types.str;
+        };
+        "proxyClass" = mkOption {
+          description = "ProxyClass is the name of the ProxyClass custom resource that\ncontains configuration options that should be applied to the\nresources created for this PeerRelay. If unset, the operator will\ncreate resources with the default configuration.";
+          type = types.nullOr types.str;
+        };
+        "replicas" = mkOption {
+          description = "Replicas specifies how many devices to create. Set this to enable\nhigh availability for peer relays.\nhttps://tailscale.com/kb/1115/high-availability. Defaults to 1.";
+          type = types.nullOr (types.withMinimum 0 types.int);
+        };
+        "service" = mkOption {
+          description = "Service contains configuration values to modify the LoadBalancer service used to expose the peer relay.";
+          type = types.nullOr (submoduleOf "tailscale.com.v1alpha1.PeerRelaySpecService");
+        };
+        "tags" = mkOption {
+          description = "Tags that the Tailscale node will be tagged with.\nDefaults to [tag:k8s].\nTo autoapprove the device defined by a PeerRelay,\nyou can configure Tailscale ACLs to give these tags the necessary\npermissions.\nSee https://tailscale.com/kb/1337/acl-syntax#autoapprovers.\nIf you specify custom tags here, you must also make the operator an owner of these tags.\nSee  https://tailscale.com/kb/1236/kubernetes-operator/#setting-up-the-kubernetes-operator.\nTags cannot be changed once a PeerRelay node has been created.\nTag values must be in form ^tag:[a-zA-Z][a-zA-Z0-9-]*$.";
+          type = types.nullOr (types.listOf types.str);
+        };
+        "tailnet" = mkOption {
+          description = "Tailnet specifies the tailnet this PeerRelay should join. If blank, the default tailnet is used. When set, this\nname must match that of a valid Tailnet resource. This field is immutable and cannot be changed once set.";
+          type = types.nullOr types.str;
+        };
+      };
+
+      config = {
+        "aws" = mkOverride 1002 null;
+        "hostnamePrefix" = mkOverride 1002 null;
+        "proxyClass" = mkOverride 1002 null;
+        "replicas" = mkOverride 1002 null;
+        "service" = mkOverride 1002 null;
+        "tags" = mkOverride 1002 null;
+        "tailnet" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.PeerRelaySpecAws" = {
+
+      options = {
+        "elasticIPs" = mkOption {
+          description = "ElasticIPs pins each replica to a specific AWS EIP allocation and subnet. Only meaningful when Network Load\nBalancers are provisioned by the AWS Load Balancer Controller. ElasticIPs supplies one allocation-subnet pair\nper replica: replica N uses ElasticIPs[N]. The list must be at least as long as spec.replicas so every replica\nhas a distinct EIP; extra entries are permitted so that scale-up doesn't immediately trip validation.\n\nPinning a subnet enables only that subnet's availability zone on the replica's load balancer, and a Network\nLoad Balancer only forwards to targets in an enabled zone. Nothing constrains the scheduler to place the\nreplica's pod in that zone, so a pod scheduled elsewhere, including after a reschedule, becomes unreachable\non its Elastic IP while still appearing healthy.\n\nEvery replica of a PeerRelay shares one pod template, so a ProxyClass referenced by spec.proxyClass can\nconfine the pods to a zone but cannot place different replicas in different zones. To use this field\nsafely, name subnets in a single availability zone and pin the pods to that same zone with a ProxyClass\nsetting spec.statefulSet.pod.nodeSelector to topology.kubernetes.io/zone. Note that this trades the zone\nredundancy that running several replicas would otherwise buy. Spreading replicas across zones with their\nown Elastic IPs needs a per-replica scheduling constraint that neither PeerRelay nor ProxyClass can\ncurrently express.\n\nWhen set, the reconciler stamps\nservice.beta.kubernetes.io/aws-load-balancer-eip-allocations and\nservice.beta.kubernetes.io/aws-load-balancer-subnets on each per-replica Service, overriding any values in\nspec.service.annotations.";
+          type = types.listOf (submoduleOf "tailscale.com.v1alpha1.PeerRelaySpecAwsElasticIPs");
+        };
+      };
+
+      config = { };
+
+    };
+    "tailscale.com.v1alpha1.PeerRelaySpecAwsElasticIPs" = {
+
+      options = {
+        "allocationID" = mkOption {
+          description = "AllocationID is the AWS EIP allocation ID (e.g. eipalloc-0123abcd) whose public IP this replica is reachable\non. Stamped as service.beta.kubernetes.io/aws-load-balancer-eip-allocations on the replica's Service.";
+          type = types.str;
+        };
+        "subnetID" = mkOption {
+          description = "SubnetID is the AWS subnet the replica's load balancer is provisioned in (e.g. subnet-0123abcd). It must be\na public subnet, and no two replicas may name subnets in the same availability zone, since a load balancer\naccepts only one Elastic IP per zone. A standard VPC Elastic IP is regional rather than zonal, so it takes\nthe zone of whichever subnet it is paired with here. Stamped as\nservice.beta.kubernetes.io/aws-load-balancer-subnets on the replica's Service.";
+          type = types.str;
+        };
+      };
+
+      config = { };
+
+    };
+    "tailscale.com.v1alpha1.PeerRelaySpecService" = {
+
+      options = {
+        "annotations" = mkOption {
+          description = "Annotations to apply to the LoadBalancer service. Any annotations that conflict with those used by known\ncloud providers to ensure IP addresses rather than DNS names are ignored.";
+          type = types.nullOr (types.attrsOf types.str);
+        };
+      };
+
+      config = {
+        "annotations" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.PeerRelayStatus" = {
+
+      options = {
+        "conditions" = mkOption {
+          description = "";
+          type = types.nullOr (types.listOf (submoduleOf "tailscale.com.v1alpha1.PeerRelayStatusConditions"));
+        };
+        "endpoints" = mkOption {
+          description = "Endpoints lists the public address:port pairs each peer relay replica is reachable on. Entries appear as the\nunderlying cloud provisions each Service. A replica has one entry per address its LoadBalancer Service was\ngiven, which is usually one, but a load balancer spanning several availability zones has an address in each\nand every one of them is listed.";
+          type = types.nullOr (types.listOf (submoduleOf "tailscale.com.v1alpha1.PeerRelayStatusEndpoints"));
+        };
+      };
+
+      config = {
+        "conditions" = mkOverride 1002 null;
+        "endpoints" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.PeerRelayStatusConditions" = {
+
+      options = {
+        "lastTransitionTime" = mkOption {
+          description = "lastTransitionTime is the last time the condition transitioned from one status to another.\nThis should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.";
+          type = types.str;
+        };
+        "message" = mkOption {
+          description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
+          type = types.withMaxLength 32768 types.str;
+        };
+        "observedGeneration" = mkOption {
+          description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
+          type = types.nullOr (types.withMinimum 0 types.int);
+        };
+        "reason" = mkOption {
+          description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
+        };
+        "status" = mkOption {
+          description = "status of the condition, one of True, False, Unknown.";
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
+        };
+        "type" = mkOption {
+          description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
+          type = types.withMaxLength 316 types.str;
+        };
+      };
+
+      config = {
+        "observedGeneration" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.PeerRelayStatusEndpoints" = {
+
+      options = {
+        "address" = mkOption {
+          description = "Address is the public IP or hostname the cloud has allocated for this replica's LoadBalancer Service.\nPeers reach this relay by connecting to Address:Port over UDP.";
+          type = types.str;
+        };
+        "port" = mkOption {
+          description = "Port is the UDP port the peer relay listens on.";
+          type = types.int;
+        };
+        "replica" = mkOption {
+          description = "Replica is the zero-based index of the peer relay replica this endpoint targets.";
+          type = types.int;
+        };
+      };
+
+      config = { };
 
     };
     "tailscale.com.v1alpha1.ProxyClass" = {
@@ -1589,7 +1835,7 @@ let
         };
         "labels" = mkOption {
           description = "Labels to add to the ServiceMonitor.\nLabels must be valid Kubernetes labels.\nhttps://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set";
-          type = types.nullOr (types.attrsOf types.str);
+          type = types.nullOr (types.attrsOf (types.withMaxLength 63 types.str));
         };
       };
 
@@ -1607,7 +1853,7 @@ let
         };
         "labels" = mkOption {
           description = "Labels that will be added to the StatefulSet created for the proxy.\nAny labels specified here will be merged with the default labels\napplied to the StatefulSet by the Tailscale Kubernetes operator as\nwell as any other labels that might have been applied by other\nactors.\nLabel keys and values must be valid Kubernetes label keys and values.\nhttps://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set";
-          type = types.nullOr (types.attrsOf types.str);
+          type = types.nullOr (types.attrsOf (types.withMaxLength 63 types.str));
         };
         "pod" = mkOption {
           description = "Configuration for the proxy Pod.";
@@ -1639,7 +1885,14 @@ let
         };
         "dnsPolicy" = mkOption {
           description = "DNSPolicy defines how DNS will be configured for the proxy Pod.\nBy default the Tailscale Kubernetes Operator does not set a DNS policy (uses cluster default).\nhttps://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#pod-s-dns-policy";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "ClusterFirstWithHostNet"
+              "ClusterFirst"
+              "Default"
+              "None"
+            ]
+          );
         };
         "imagePullSecrets" = mkOption {
           description = "Proxy Pod's image pull Secrets.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#PodSpec";
@@ -1653,7 +1906,7 @@ let
         };
         "labels" = mkOption {
           description = "Labels that will be added to the proxy Pod.\nAny labels specified here will be merged with the default labels\napplied to the Pod by the Tailscale Kubernetes operator.\nLabel keys and values must be valid Kubernetes label keys and values.\nhttps://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set";
-          type = types.nullOr (types.attrsOf types.str);
+          type = types.nullOr (types.attrsOf (types.withMaxLength 63 types.str));
         };
         "nodeName" = mkOption {
           description = "Proxy Pod's node name.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#scheduling";
@@ -2876,7 +3129,13 @@ let
         };
         "imagePullPolicy" = mkOption {
           description = "Image pull policy. One of Always, Never, IfNotPresent. Defaults to Always.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#image";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Always"
+              "Never"
+              "IfNotPresent"
+            ]
+          );
         };
         "resources" = mkOption {
           description = "Container resource requirements.\nBy default Tailscale Kubernetes operator does not apply any resource\nrequirements. The amount of resources required wil depend on the\namount of resources the operator needs to parse, usage patterns and\ncluster size.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#resources";
@@ -3204,7 +3463,13 @@ let
         };
         "imagePullPolicy" = mkOption {
           description = "Image pull policy. One of Always, Never, IfNotPresent. Defaults to Always.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#image";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Always"
+              "Never"
+              "IfNotPresent"
+            ]
+          );
         };
         "resources" = mkOption {
           description = "Container resource requirements.\nBy default Tailscale Kubernetes operator does not apply any resource\nrequirements. The amount of resources required wil depend on the\namount of resources the operator needs to parse, usage patterns and\ncluster size.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#resources";
@@ -3724,23 +3989,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -3858,23 +4127,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -3900,7 +4173,7 @@ let
         };
         "replicas" = mkOption {
           description = "Replicas specifies how many replicas to create the StatefulSet with.\nDefaults to 2.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "tags" = mkOption {
           description = "Tags that the Tailscale devices will be tagged with. Defaults to [tag:k8s].\nIf you specify custom tags here, make sure you also make the operator\nan owner of these tags.\nSee  https://tailscale.com/kb/1236/kubernetes-operator/#setting-up-the-kubernetes-operator.\nTags cannot be changed once a ProxyGroup device has been created.\nTag values must be in form ^tag:[a-zA-Z][a-zA-Z0-9-]*$.";
@@ -3912,7 +4185,11 @@ let
         };
         "type" = mkOption {
           description = "Type of the ProxyGroup proxies. Supported types are egress, ingress, and kube-apiserver.\nType is immutable once a ProxyGroup is created.";
-          type = types.str;
+          type = types.enum [
+            "egress"
+            "ingress"
+            "kube-apiserver"
+          ];
         };
       };
 
@@ -3935,7 +4212,12 @@ let
         };
         "mode" = mkOption {
           description = "Mode to run the API server proxy in. Supported modes are auth and noauth.\nIn auth mode, requests from the tailnet proxied over to the Kubernetes\nAPI server are additionally impersonated using the sender's tailnet identity.\nIf not specified, defaults to auth mode.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "auth"
+              "noauth"
+            ]
+          );
         };
       };
 
@@ -3980,23 +4262,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -4070,7 +4356,7 @@ let
         };
         "replicas" = mkOption {
           description = "Replicas specifies how many instances of tsrecorder to run. Defaults to 1.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "statefulSet" = mkOption {
           description = "Configuration parameters for the Recorder's StatefulSet. The operator\ndeploys a StatefulSet for each Recorder resource.";
@@ -5077,7 +5363,13 @@ let
         };
         "imagePullPolicy" = mkOption {
           description = "Image pull policy. One of Always, Never, IfNotPresent. Defaults to Always.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#image";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Always"
+              "Never"
+              "IfNotPresent"
+            ]
+          );
         };
         "resources" = mkOption {
           description = "Container resource requirements.\nBy default, the operator does not apply any resource requirements. The\namount of resources required wil depend on the volume of recordings sent.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#resources";
@@ -5581,7 +5873,7 @@ let
         };
         "name" = mkOption {
           description = "Name of the ServiceAccount to create. Defaults to the name of the\nRecorder resource.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#service-account";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
       };
 
@@ -5719,23 +6011,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -5803,7 +6099,7 @@ let
 
       options = {
         "credentials" = mkOption {
-          description = "Denotes the location of the OAuth credentials to use for authenticating with this Tailnet.";
+          description = "Denotes the location of the credentials to use for authenticating with this Tailnet.";
           type = submoduleOf "tailscale.com.v1alpha1.TailnetSpecCredentials";
         };
         "loginUrl" = mkOption {
@@ -5821,7 +6117,7 @@ let
 
       options = {
         "secretName" = mkOption {
-          description = "The name of the secret containing the OAuth credentials. This secret must contain two fields \"client_id\" and\n\"client_secret\".";
+          description = "The name of the secret containing the credentials used to authenticate with this Tailnet. The secret must always\ncontain a \"client_id\" field. To authenticate with a static OAuth client, also set \"client_secret\". To authenticate\nvia workload identity federation, set \"audience\" to the audience value expected by the Tailscale OAuth\nclient; the operator will mint a ServiceAccount token for itself with that audience and exchange it for an API\ntoken. \"client_secret\" and \"audience\" are mutually exclusive.";
           type = types.str;
         };
       };
@@ -5852,23 +6148,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -5896,6 +6196,14 @@ in
         description = "DNSConfig can be deployed to cluster to make a subset of Tailscale MagicDNS\nnames resolvable by cluster workloads. Use this if: A) you need to refer to\ntailnet services, exposed to cluster via Tailscale Kubernetes operator egress\nproxies by the MagicDNS names of those tailnet services (usually because the\nservices run over HTTPS)\nB) you have exposed a cluster workload to the tailnet using Tailscale Ingress\nand you also want to refer to the workload from within the cluster over the\nIngress's MagicDNS name (usually because you have some callback component\nthat needs to use the same URL as that used by a non-cluster client on\ntailnet).\nWhen a DNSConfig is applied to a cluster, Tailscale Kubernetes operator will\ndeploy a nameserver for ts.net DNS names and automatically populate it with records\nfor any Tailscale egress or Ingress proxies deployed to that cluster.\nCurrently you must manually update your cluster DNS configuration to add the\nIP address of the deployed nameserver as a ts.net stub nameserver.\nInstructions for how to do it:\nhttps://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/#configuration-of-stub-domain-and-upstream-nameserver-using-coredns (for CoreDNS),\nhttps://cloud.google.com/kubernetes-engine/docs/how-to/kube-dns (for kube-dns).\nTailscale Kubernetes operator will write the address of a Service fronting\nthe nameserver to dsnconfig.status.nameserver.ip.\nDNSConfig is a singleton - you must not create more than one.\nNB: if you want cluster workloads to be able to refer to Tailscale Ingress\nusing its MagicDNS name, you must also annotate the Ingress resource with\ntailscale.com/experimental-forward-cluster-traffic-via-ingress annotation to\nensure that the proxy created for the Ingress listens on its Pod IP address.";
         type = types.attrsOf (
           submoduleForDefinition "tailscale.com.v1alpha1.DNSConfig" "dnsconfigs" "DNSConfig" "tailscale.com"
+            "v1alpha1"
+        );
+        default = { };
+      };
+      "tailscale.com"."v1alpha1"."PeerRelay" = mkOption {
+        description = "";
+        type = types.attrsOf (
+          submoduleForDefinition "tailscale.com.v1alpha1.PeerRelay" "peerrelays" "PeerRelay" "tailscale.com"
             "v1alpha1"
         );
         default = { };
@@ -5959,6 +6267,14 @@ in
         description = "DNSConfig can be deployed to cluster to make a subset of Tailscale MagicDNS\nnames resolvable by cluster workloads. Use this if: A) you need to refer to\ntailnet services, exposed to cluster via Tailscale Kubernetes operator egress\nproxies by the MagicDNS names of those tailnet services (usually because the\nservices run over HTTPS)\nB) you have exposed a cluster workload to the tailnet using Tailscale Ingress\nand you also want to refer to the workload from within the cluster over the\nIngress's MagicDNS name (usually because you have some callback component\nthat needs to use the same URL as that used by a non-cluster client on\ntailnet).\nWhen a DNSConfig is applied to a cluster, Tailscale Kubernetes operator will\ndeploy a nameserver for ts.net DNS names and automatically populate it with records\nfor any Tailscale egress or Ingress proxies deployed to that cluster.\nCurrently you must manually update your cluster DNS configuration to add the\nIP address of the deployed nameserver as a ts.net stub nameserver.\nInstructions for how to do it:\nhttps://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/#configuration-of-stub-domain-and-upstream-nameserver-using-coredns (for CoreDNS),\nhttps://cloud.google.com/kubernetes-engine/docs/how-to/kube-dns (for kube-dns).\nTailscale Kubernetes operator will write the address of a Service fronting\nthe nameserver to dsnconfig.status.nameserver.ip.\nDNSConfig is a singleton - you must not create more than one.\nNB: if you want cluster workloads to be able to refer to Tailscale Ingress\nusing its MagicDNS name, you must also annotate the Ingress resource with\ntailscale.com/experimental-forward-cluster-traffic-via-ingress annotation to\nensure that the proxy created for the Ingress listens on its Pod IP address.";
         type = types.attrsOf (
           submoduleForDefinition "tailscale.com.v1alpha1.DNSConfig" "dnsconfigs" "DNSConfig" "tailscale.com"
+            "v1alpha1"
+        );
+        default = { };
+      };
+      "peerRelays" = mkOption {
+        description = "";
+        type = types.attrsOf (
+          submoduleForDefinition "tailscale.com.v1alpha1.PeerRelay" "peerrelays" "PeerRelay" "tailscale.com"
             "v1alpha1"
         );
         default = { };
@@ -6032,6 +6348,13 @@ in
         attrName = "dnsConfigs";
       }
       {
+        name = "peerrelays";
+        group = "tailscale.com";
+        version = "v1alpha1";
+        kind = "PeerRelay";
+        attrName = "peerRelays";
+      }
+      {
         name = "proxyclasses";
         group = "tailscale.com";
         version = "v1alpha1";
@@ -6071,6 +6394,7 @@ in
     resources = {
       "tailscale.com"."v1alpha1"."Connector" = mkAliasDefinitions options.resources."connectors";
       "tailscale.com"."v1alpha1"."DNSConfig" = mkAliasDefinitions options.resources."dnsConfigs";
+      "tailscale.com"."v1alpha1"."PeerRelay" = mkAliasDefinitions options.resources."peerRelays";
       "tailscale.com"."v1alpha1"."ProxyClass" = mkAliasDefinitions options.resources."proxyClasses";
       "tailscale.com"."v1alpha1"."ProxyGroup" = mkAliasDefinitions options.resources."proxyGroups";
       "tailscale.com"."v1alpha1"."ProxyGroupPolicy" =

@@ -15,56 +15,13 @@
   perSystem =
     {
       inputs',
-      self',
       pkgs,
+      lib,
       system,
       ...
     }:
     {
-      packages = {
-        nixidy = inputs'.nixidy.packages.default;
-        "generators/tailscale" = inputs'.nixidy.packages.generators.fromChartCRD {
-          name = "tailscale";
-          chart = inputs.nixhelm.chartsDerivations.${system}.tailscale.tailscale-operator;
-        };
-        "generators/cert-manager" = inputs'.nixidy.packages.generators.fromCRD {
-          name = "cert-manager";
-          src = pkgs.fetchFromGitHub {
-            owner = "cert-manager";
-            repo = "cert-manager";
-            rev = "v1.20.2";
-            hash = "sha256-JbQcRPPgjlvcOxnYID3zJq5CAqigI7HbbwHm5S+9r4E";
-          };
-          crdFiles = [
-            "deploy/crds/cert-manager.io_certificates.yaml"
-            "deploy/crds/cert-manager.io_clusterissuers.yaml"
-            "deploy/crds/cert-manager.io_issuers.yaml"
-          ];
-        };
-        "generators/gateway-api" = inputs'.nixidy.packages.generators.fromCRD {
-          name = "gateway-api";
-          src = pkgs.fetchFromGitHub {
-            owner = "kubernetes-sigs";
-            repo = "gateway-api";
-            rev = "v1.5.1";
-            hash = "sha256-mWMvJG6esOqDBSbhExvt7L3ZTiQUOfeRBohew/m67A0=";
-          };
-          crdFiles = [
-            "config/crd/experimental/gateway.networking.k8s.io_backendtlspolicies.yaml"
-            "config/crd/experimental/gateway.networking.k8s.io_gatewayclasses.yaml"
-            "config/crd/experimental/gateway.networking.k8s.io_gateways.yaml"
-            "config/crd/experimental/gateway.networking.k8s.io_grpcroutes.yaml"
-            "config/crd/experimental/gateway.networking.k8s.io_httproutes.yaml"
-            "config/crd/experimental/gateway.networking.k8s.io_referencegrants.yaml"
-            "config/crd/experimental/gateway.networking.k8s.io_tcproutes.yaml"
-            "config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml"
-          ];
-        };
-        "generators/traefik" = inputs'.nixidy.packages.generators.fromChartCRD {
-          name = "traefik";
-          chart = inputs.nixhelm.chartsDerivations.${system}.traefik.traefik;
-        };
-      };
+      packages.nixidy = inputs'.nixidy.packages.default;
 
       legacyPackages = {
         nixidyEnvs.${system} = inputs.nixidy.lib.mkEnvs {
@@ -77,18 +34,68 @@
       };
 
       apps = {
-        generate = {
-          type = "app";
-          program =
-            (pkgs.writeShellScript "generate-crds" /* sh */ ''
-              set -eo pipefail
+        generate =
+          let
+            dir = "modules/kubernetes/_generated";
+            generators = {
+              tailscale-operator = inputs'.nixidy.packages.generators.fromChartCRD {
+                name = "tailscale";
+                chart = inputs.nixhelm.chartsDerivations.${system}.tailscale.tailscale-operator;
+              };
+              cert-manager = inputs'.nixidy.packages.generators.fromCRD {
+                name = "cert-manager";
+                src = pkgs.fetchFromGitHub {
+                  owner = "cert-manager";
+                  repo = "cert-manager";
+                  rev = "v1.20.2";
+                  hash = "sha256-JbQcRPPgjlvcOxnYID3zJq5CAqigI7HbbwHm5S+9r4E";
+                };
+                crdFiles = [
+                  "deploy/crds/cert-manager.io_certificates.yaml"
+                  "deploy/crds/cert-manager.io_clusterissuers.yaml"
+                  "deploy/crds/cert-manager.io_issuers.yaml"
+                ];
+              };
+              gateway-api = inputs'.nixidy.packages.generators.fromCRD {
+                name = "gateway-api";
+                src = pkgs.fetchFromGitHub {
+                  owner = "kubernetes-sigs";
+                  repo = "gateway-api";
+                  rev = "v1.5.1";
+                  hash = "sha256-mWMvJG6esOqDBSbhExvt7L3ZTiQUOfeRBohew/m67A0=";
+                };
+                crdFiles = [
+                  "config/crd/experimental/gateway.networking.k8s.io_backendtlspolicies.yaml"
+                  "config/crd/experimental/gateway.networking.k8s.io_gatewayclasses.yaml"
+                  "config/crd/experimental/gateway.networking.k8s.io_gateways.yaml"
+                  "config/crd/experimental/gateway.networking.k8s.io_grpcroutes.yaml"
+                  "config/crd/experimental/gateway.networking.k8s.io_httproutes.yaml"
+                  "config/crd/experimental/gateway.networking.k8s.io_referencegrants.yaml"
+                  "config/crd/experimental/gateway.networking.k8s.io_tcproutes.yaml"
+                  "config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml"
+                ];
+              };
+              traefik = inputs'.nixidy.packages.generators.fromChartCRD {
+                name = "traefik";
+                chart = inputs.nixhelm.chartsDerivations.${system}.traefik.traefik;
+              };
+            };
+          in
+          {
+            type = "app";
+            program =
+              (pkgs.writeShellScript "generate-crds" /* sh */ ''
+                set -eo pipefail
 
-              cat ${self'.packages."generators/tailscale"} > generated/tailscale-operator.nix
-              cat ${self'.packages."generators/cert-manager"} > generated/cert-manager.nix
-              cat ${self'.packages."generators/gateway-api"} > generated/gateway-api.nix
-              cat ${self'.packages."generators/traefik"} > generated/traefik.nix
-            '').outPath;
-        };
+                mkdir -p ${dir}
+                ${lib.concatStringsSep "\n" (
+                  lib.mapAttrsToList (name: generator: /* sh */ ''
+                    cat ${generator} > ${dir}/${name}.nix
+                  '') generators
+                )}
+              '').outPath;
+          };
+
         update-unbound = {
           type = "app";
           program =

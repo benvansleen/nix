@@ -38,14 +38,14 @@ in
           };
         in
         lib.mkIf config.modules.searx.enable {
-          nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ../../generated/traefik.nix ];
+          nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
 
           applications.searx = {
             inherit namespace;
             createNamespace = true;
 
             resources = {
-              configMaps.searxng-settings.data."settings.yml" = ''
+              configMaps.searxng-settings.data."settings.yml" = /* yaml */ ''
                 use_default_settings: true
 
                 server:

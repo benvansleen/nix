@@ -25,7 +25,7 @@
           detect-private-keys.enable = true;
           deadnix = {
             enable = true;
-            settings.exclude = [ "generated" ];
+            excludes = [ "_generated" ];
           };
           end-of-file-fixer.enable = true;
           flake-checker.enable = true;
@@ -34,7 +34,7 @@
             enable = true;
             settings = {
               config = "statix.toml";
-              ignore = [ "generated" ];
+              ignore = [ "_generated" ];
             };
           };
           treefmt = {
@@ -51,7 +51,7 @@
               ];
               exclude = [
                 "*.patch"
-                "generated/*"
+                "**/_generated/*"
               ];
             };
           };

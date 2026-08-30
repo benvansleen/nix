@@ -76,6 +76,52 @@ let
           wrapped = finalType;
         };
       };
+
+    # Numeric bounds.
+    withMinimum =
+      min: base:
+      lib.types.addCheck base (x: x >= min)
+      // {
+        description = "${base.description} (minimum ${toString min})";
+      };
+    withMaximum =
+      max: base:
+      lib.types.addCheck base (x: x <= max)
+      // {
+        description = "${base.description} (maximum ${toString max})";
+      };
+    withExclusiveMinimum =
+      min: base:
+      lib.types.addCheck base (x: x > min)
+      // {
+        description = "${base.description} (exclusive minimum ${toString min})";
+      };
+    withExclusiveMaximum =
+      max: base:
+      lib.types.addCheck base (x: x < max)
+      // {
+        description = "${base.description} (exclusive maximum ${toString max})";
+      };
+    withMultipleOf =
+      m: base:
+      lib.types.addCheck base (x: mod x m == 0)
+      // {
+        description = "${base.description} (multiple of ${toString m})";
+      };
+
+    # String constraints.
+    withMinLength =
+      n: base:
+      lib.types.addCheck base (x: stringLength x >= n)
+      // {
+        description = "${base.description} (min length ${toString n})";
+      };
+    withMaxLength =
+      n: base:
+      lib.types.addCheck base (x: stringLength x <= n)
+      // {
+        description = "${base.description} (max length ${toString n})";
+      };
   };
 
   mkOptionDefault = mkOverride 1001;
@@ -106,8 +152,7 @@ let
   submoduleOf =
     ref:
     types.submodule (
-      { name, ... }:
-      {
+      { name, ... }: {
         options = definitions."${ref}".options or { };
         config = definitions."${ref}".config or { };
       }
@@ -116,8 +161,7 @@ let
   globalSubmoduleOf =
     ref:
     types.submodule (
-      { name, ... }:
-      {
+      { name, ... }: {
         options = config.definitions."${ref}".options or { };
         config = config.definitions."${ref}".config or { };
       }
@@ -155,8 +199,7 @@ let
       apiVersion = if group == "core" then version else "${group}/${version}";
     in
     types.submodule (
-      { name, ... }:
-      {
+      { name, ... }: {
         inherit (definitions."${ref}") options;
 
         imports = getDefaults resource group version kind;
@@ -218,7 +261,7 @@ let
       options = {
         "options" = mkOption {
           description = "Options are a list of key/value pairs to enable extended TLS\nconfiguration for each implementation. For example, configuring the\nminimum TLS version or supported cipher suites.\n\nA set of common keys MAY be defined by the API in the future. To avoid\nany ambiguity, implementation-specific definitions MUST use\ndomain-prefixed names, such as `example.com/my-custom-option`.\nUn-prefixed names are reserved for key names defined by Gateway API.\n\nSupport: Implementation-specific";
-          type = types.nullOr (types.attrsOf types.str);
+          type = types.nullOr (types.attrsOf (types.withMaxLength 4096 (types.withMinLength 0 types.str)));
         };
         "targetRefs" = mkOption {
           description = "TargetRefs identifies an API object to apply the policy to.\nNote that this config applies to the entire referenced resource\nby default, but this default may change in the future to provide\na more granular application of the policy.\n\nTargetRefs must be _distinct_. This means either that:\n\n* They select different targets. If this is the case, then targetRef\n  entries are distinct. In terms of fields, this means that the\n  multi-part key defined by `group`, `kind`, and `name` must\n  be unique across all targetRef entries in the BackendTLSPolicy.\n* They select different sectionNames in the same target.\n\nWhen more than one BackendTLSPolicy selects the same target and\nsectionName, implementations MUST determine precedence using the\nfollowing criteria, continuing on ties:\n\n* The older policy by creation timestamp takes precedence. For\n  example, a policy with a creation timestamp of \"2021-07-15\n  01:02:03\" MUST be given precedence over a policy with a\n  creation timestamp of \"2021-07-15 01:02:04\".\n* The policy appearing first in alphabetical order by {namespace}/{name}.\n  For example, a policy named `foo/bar` is given precedence over a\n  policy named `foo/baz`.\n\nFor any BackendTLSPolicy that does not take precedence, the\nimplementation MUST ensure the `Accepted` Condition is set to\n`status: False`, with Reason `Conflicted`.\n\nImplementations SHOULD NOT support more than one targetRef at this\ntime. Although the API technically allows for this, the current guidance\nfor conflict resolution and status handling is lacking. Until that can be\nclarified in a future release, the safest approach is to support a single\ntargetRef.\n\nSupport Levels:\n\n* Extended: Kubernetes Service referenced by HTTPRoute backendRefs.\n\n* Implementation-Specific: Services not connected via HTTPRoute, and any\n  other kind of backend. Implementations MAY use BackendTLSPolicy for:\n  - Services not referenced by any Route (e.g., infrastructure services)\n  - Gateway feature backends (e.g., ExternalAuth, rate-limiting services)\n  - Service mesh workload-to-service communication\n  - Other resource types beyond Service\n\nImplementations SHOULD aim to ensure that BackendTLSPolicy behavior is consistent,\neven outside of the extended HTTPRoute -(backendRef) -> Service path.\nThey SHOULD clearly document how BackendTLSPolicy is interpreted in these\nscenarios, including:\n  - Which resources beyond Service are supported\n  - How the policy is discovered and applied\n  - Any implementation-specific semantics or restrictions\n\nNote that this config applies to the entire referenced resource\nby default, but this default may change in the future to provide\na more granular application of the policy.";
@@ -244,19 +287,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the target resource.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the target resource.";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the target resource.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. When\nunspecified, this targetRef targets the entire resource. In the following\nresources, SectionName is interpreted as the following:\n\n* Gateway: Listener name\n* HTTPRoute: HTTPRouteRule name\n* Service: Port name\n\nIf a SectionName is specified, but does not exist on the targeted object,\nthe Policy must fail to attach, and the policy implementation should record\na `ResolvedRefs` or similar Condition in the Policy's status.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -280,7 +323,7 @@ let
         };
         "hostname" = mkOption {
           description = "Hostname is used for two purposes in the connection between Gateways and\nbackends:\n\n1. Hostname MUST be used as the SNI to connect to the backend (RFC 6066).\n2. Hostname MUST be used for authentication and MUST match the certificate\n   served by the matching backend, unless SubjectAltNames is specified.\n3. If SubjectAltNames are specified, Hostname can be used for certificate selection\n   but MUST NOT be used for authentication. If you want to use the value\n   of the Hostname field for authentication, you MUST add it to the SubjectAltNames list.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "subjectAltNames" = mkOption {
           description = "SubjectAltNames contains one or more Subject Alternative Names.\nWhen specified the certificate served from the backend MUST\nhave at least one Subject Alternate Name matching one of the specified SubjectAltNames.\n\nSupport: Extended";
@@ -292,7 +335,7 @@ let
         };
         "wellKnownCACertificates" = mkOption {
           description = "WellKnownCACertificates specifies whether a well-known set of CA certificates\nmay be used in the TLS handshake between the gateway and backend pod.\n\nIf WellKnownCACertificates is unspecified or empty (\"\"), then CACertificateRefs\nmust be specified with at least one entry for a valid configuration. Only one of\nCACertificateRefs or WellKnownCACertificates may be specified, not both.\nIf an implementation does not support the WellKnownCACertificates field, or\nthe supplied value is not recognized, the implementation MUST ensure the\n`Accepted` Condition on the BackendTLSPolicy is set to `status: False`, with\na Reason `Invalid`.\n\nValid values include:\n* \"System\" - indicates that well-known system CA certificates should be used.\n\nImplementations MAY define their own sets of CA certificates. Such definitions\nMUST use an implementation-specific, prefixed name, such as\n`mycompany.com/my-custom-ca-certificates`.\n\nSupport: Implementation-specific";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -308,15 +351,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"HTTPRoute\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -328,15 +371,18 @@ let
       options = {
         "hostname" = mkOption {
           description = "Hostname contains Subject Alternative Name specified in DNS name format.\nRequired when Type is set to Hostname, ignored otherwise.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "type" = mkOption {
           description = "Type determines the format of the Subject Alternative Name. Always required.\n\nSupport: Core";
-          type = types.str;
+          type = types.enum [
+            "Hostname"
+            "URI"
+          ];
         };
         "uri" = mkOption {
           description = "URI contains Subject Alternative Name specified in a full URI format.\nIt MUST include both a scheme (e.g., \"http\" or \"ftp\") and a scheme-specific-part.\nCommon values include SPIFFE IDs like \"spiffe://mycluster.example.com/ns/myns/sa/svc1sa\".\nRequired when Type is set to URI, ignored otherwise.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -373,7 +419,7 @@ let
         };
         "controllerName" = mkOption {
           description = "ControllerName is a domain/path string that indicates the name of the\ncontroller that wrote this status. This corresponds with the\ncontrollerName field on GatewayClass.\n\nExample: \"example.net/gateway-controller\".\n\nThe format of this field is DOMAIN \"/\" PATH, where DOMAIN and PATH are\nvalid Kubernetes names\n(https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).\n\nControllers MUST populate this field when writing status. Controllers should ensure that\nentries to status populated with their ControllerName are cleaned up when they are no\nlonger necessary.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -385,27 +431,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -427,23 +473,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -490,7 +540,7 @@ let
       options = {
         "hostnames" = mkOption {
           description = "Hostnames defines a set of hostnames to match against the GRPC\nHost header to select a GRPCRoute to process the request. This matches\nthe RFC 1123 definition of a hostname with 2 notable exceptions:\n\n1. IPs are not allowed.\n2. A hostname may be prefixed with a wildcard label (`*.`). The wildcard\n   label MUST appear by itself as the first label.\n\nIf a hostname is specified by both the Listener and GRPCRoute, there\nMUST be at least one intersecting hostname for the GRPCRoute to be\nattached to the Listener. For example:\n\n* A Listener with `test.example.com` as the hostname matches GRPCRoutes\n  that have either not specified any hostnames, or have specified at\n  least one of `test.example.com` or `*.example.com`.\n* A Listener with `*.example.com` as the hostname matches GRPCRoutes\n  that have either not specified any hostnames or have specified at least\n  one hostname that matches the Listener hostname. For example,\n  `test.example.com` and `*.example.com` would both match. On the other\n  hand, `example.com` and `test.example.net` would not match.\n\nHostnames that are prefixed with a wildcard label (`*.`) are interpreted\nas a suffix match. That means that a match for `*.example.com` would match\nboth `test.example.com`, and `foo.test.example.com`, but not `example.com`.\n\nIf both the Listener and GRPCRoute have specified hostnames, any\nGRPCRoute hostnames that do not match the Listener hostname MUST be\nignored. For example, if a Listener specified `*.example.com`, and the\nGRPCRoute specified `test.example.com` and `test.example.net`,\n`test.example.net` MUST NOT be considered for a match.\n\nIf both the Listener and GRPCRoute have specified hostnames, and none\nmatch with the criteria above, then the GRPCRoute MUST NOT be accepted by\nthe implementation. The implementation MUST raise an 'Accepted' Condition\nwith a status of `False` in the corresponding RouteParentStatus.\n\nIf a Route (A) of type HTTPRoute or GRPCRoute is attached to a\nListener and that listener already has another Route (B) of the other\ntype attached and the intersection of the hostnames of A and B is\nnon-empty, then the implementation MUST accept exactly one of these two\nroutes, determined by the following criteria, in order:\n\n* The oldest Route based on creation timestamp.\n* The Route appearing first in alphabetical order by\n  \"{namespace}/{name}\".\n\nThe rejected Route MUST raise an 'Accepted' condition with a status of\n'False' in the corresponding RouteParentStatus.\n\nSupport: Core";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 253 (types.withMinLength 1 types.str)));
         };
         "parentRefs" = mkOption {
           description = "ParentRefs references the resources (usually Gateways) that a Route wants\nto be attached to. Note that the referenced parent resource needs to\nallow this for the attachment to be complete. For Gateways, that means\nthe Gateway needs to allow attachment from Routes of this kind and\nnamespace. For Services, that means the Service must either be in the same\nnamespace for a \"producer\" route, or the mesh implementation must support\nand allow \"consumer\" routes for the referenced Service. ReferenceGrant is\nnot applicable for governing ParentRefs to Services - it is not possible to\ncreate a \"producer\" route for a Service in a different namespace from the\nRoute.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nThis API may be extended in the future to support additional kinds of parent\nresources.\n\nParentRefs must be _distinct_. This means either that:\n\n* They select different objects.  If this is the case, then parentRef\n  entries are distinct. In terms of fields, this means that the\n  multi-part key defined by `group`, `kind`, `namespace`, and `name` must\n  be unique across all parentRef entries in the Route.\n* They do not select different objects, but for each optional field used,\n  each ParentRef that selects the same object must set the same set of\n  optional fields to different values. If one ParentRef sets a\n  combination of optional fields, all must set the same combination.\n\nSome examples:\n\n* If one ParentRef sets `sectionName`, all ParentRefs referencing the\n  same object must also set `sectionName`.\n* If one ParentRef sets `port`, all ParentRefs referencing the same\n  object must also set `port`.\n* If one ParentRef sets `sectionName` and `port`, all ParentRefs\n  referencing the same object must also set `sectionName` and `port`.\n\nIt is possible to separately reference multiple distinct objects that may\nbe collapsed by an implementation. For example, some implementations may\nchoose to merge compatible Gateway Listeners together. If that is the\ncase, the list of routes attached to those resources should also be\nmerged.\n\nNote that for ParentRefs that cross namespace boundaries, there are specific\nrules. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example,\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable other kinds of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.";
@@ -508,7 +558,12 @@ let
         };
         "useDefaultGateways" = mkOption {
           description = "UseDefaultGateways indicates the default Gateway scope to use for this\nRoute. If unset (the default) or set to None, the Route will not be\nattached to any default Gateway; if set, it will be attached to any\ndefault Gateway supporting the named scope, subject to the usual rules\nabout which Routes a Gateway is allowed to claim.\n\nThink carefully before using this functionality! The set of default\nGateways supporting the requested scope can change over time without\nany notice to the Route author, and in many situations it will not be\nappropriate to request a default Gateway for a given Route -- for\nexample, a Route with specific security requirements should almost\ncertainly not use a default Gateway.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "None"
+            ]
+          );
         };
       };
 
@@ -525,27 +580,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -584,7 +639,7 @@ let
         };
         "name" = mkOption {
           description = "Name is the name of the route rule. This name MUST be unique within a Route if it is set.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "sessionPersistence" = mkOption {
           description = "SessionPersistence defines and configures session persistence\nfor the route rule.\n\nSupport: Extended";
@@ -614,27 +669,27 @@ let
         };
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "weight" = mkOption {
           description = "Weight specifies the proportion of requests forwarded to the referenced\nbackend. This is computed as weight/(sum of all weights in this\nBackendRefs list). For non-zero values, there may be some epsilon from\nthe exact proportion defined here depending on the precision an\nimplementation supports. Weight is not a percentage and the sum of\nweights does not need to equal 100.\n\nIf only one backend is specified and it has a weight greater than 0, 100%\nof the traffic is forwarded to that backend. If weight is set to 0, no\ntraffic should be forwarded for this entry. If unspecified, weight\ndefaults to 1.\n\nSupport for this field varies based on the context where used.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 1000000 (types.withMinimum 0 types.int));
         };
       };
 
@@ -677,7 +732,12 @@ let
         };
         "type" = mkOption {
           description = "Type identifies the type of filter to apply. As with other API fields,\ntypes are classified into three conformance levels:\n\n- Core: Filter types and their corresponding configuration defined by\n  \"Support: Core\" in this package, e.g. \"RequestHeaderModifier\". All\n  implementations supporting GRPCRoute MUST support core filters.\n\n- Extended: Filter types and their corresponding configuration defined by\n  \"Support: Extended\" in this package, e.g. \"RequestMirror\". Implementers\n  are encouraged to support extended filters.\n\n- Implementation-specific: Filters that are defined and supported by specific vendors.\n  In the future, filters showing convergence in behavior across multiple\n  implementations will be considered for inclusion in extended or core\n  conformance levels. Filter-specific configuration for such filters\n  is specified using the ExtensionRef field. `Type` MUST be set to\n  \"ExtensionRef\" for custom filters.\n\nImplementers are encouraged to define custom implementation types to\nextend the core API with implementation-specific behavior.\n\nIf a reference to a custom filter type cannot be resolved, the filter\nMUST NOT be skipped. Instead, requests that would have been processed by\nthat filter MUST receive a HTTP error response.";
-          type = types.str;
+          type = types.enum [
+            "ResponseHeaderModifier"
+            "RequestHeaderModifier"
+            "RequestMirror"
+            "ExtensionRef"
+          ];
         };
       };
 
@@ -694,15 +754,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"HTTPRoute\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -750,11 +810,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -766,11 +826,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -792,7 +852,7 @@ let
         };
         "percent" = mkOption {
           description = "Percent represents the percentage of requests that should be\nmirrored to BackendRef. Its minimum value is 0 (indicating 0% of\nrequests) and its maximum value is 100 (indicating 100% of requests).\n\nOnly one of Fraction or Percent may be specified. If neither field\nis specified, 100% of requests will be mirrored.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 100 (types.withMinimum 0 types.int));
         };
       };
 
@@ -807,23 +867,23 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
@@ -840,11 +900,11 @@ let
       options = {
         "denominator" = mkOption {
           description = "";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 1 types.int);
         };
         "numerator" = mkOption {
           description = "";
-          type = types.int;
+          type = types.withMinimum 0 types.int;
         };
       };
 
@@ -894,11 +954,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -910,11 +970,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -950,7 +1010,12 @@ let
         };
         "type" = mkOption {
           description = "Type identifies the type of filter to apply. As with other API fields,\ntypes are classified into three conformance levels:\n\n- Core: Filter types and their corresponding configuration defined by\n  \"Support: Core\" in this package, e.g. \"RequestHeaderModifier\". All\n  implementations supporting GRPCRoute MUST support core filters.\n\n- Extended: Filter types and their corresponding configuration defined by\n  \"Support: Extended\" in this package, e.g. \"RequestMirror\". Implementers\n  are encouraged to support extended filters.\n\n- Implementation-specific: Filters that are defined and supported by specific vendors.\n  In the future, filters showing convergence in behavior across multiple\n  implementations will be considered for inclusion in extended or core\n  conformance levels. Filter-specific configuration for such filters\n  is specified using the ExtensionRef field. `Type` MUST be set to\n  \"ExtensionRef\" for custom filters.\n\nImplementers are encouraged to define custom implementation types to\nextend the core API with implementation-specific behavior.\n\nIf a reference to a custom filter type cannot be resolved, the filter\nMUST NOT be skipped. Instead, requests that would have been processed by\nthat filter MUST receive a HTTP error response.";
-          type = types.str;
+          type = types.enum [
+            "ResponseHeaderModifier"
+            "RequestHeaderModifier"
+            "RequestMirror"
+            "ExtensionRef"
+          ];
         };
       };
 
@@ -967,15 +1032,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"HTTPRoute\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -1023,11 +1088,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -1039,11 +1104,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -1065,7 +1130,7 @@ let
         };
         "percent" = mkOption {
           description = "Percent represents the percentage of requests that should be\nmirrored to BackendRef. Its minimum value is 0 (indicating 0% of\nrequests) and its maximum value is 100 (indicating 100% of requests).\n\nOnly one of Fraction or Percent may be specified. If neither field\nis specified, 100% of requests will be mirrored.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 100 (types.withMinimum 0 types.int));
         };
       };
 
@@ -1080,23 +1145,23 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
@@ -1113,11 +1178,11 @@ let
       options = {
         "denominator" = mkOption {
           description = "";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 1 types.int);
         };
         "numerator" = mkOption {
           description = "";
-          type = types.int;
+          type = types.withMinimum 0 types.int;
         };
       };
 
@@ -1167,11 +1232,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -1183,11 +1248,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -1223,15 +1288,20 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the gRPC Header to be matched.\n\nIf multiple entries specify equivalent header names, only the first\nentry with an equivalent name MUST be considered for a match. Subsequent\nentries with an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "type" = mkOption {
           description = "Type specifies how to match against the value of the header.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Exact"
+              "RegularExpression"
+            ]
+          );
         };
         "value" = mkOption {
           description = "Value is the value of the gRPC Header to be matched.";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -1245,15 +1315,20 @@ let
       options = {
         "method" = mkOption {
           description = "Value of the method to match against. If left empty or omitted, will\nmatch all services.\n\nAt least one of Service and Method MUST be a non-empty string.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "service" = mkOption {
           description = "Value of the service to match against. If left empty or omitted, will\nmatch any service.\n\nAt least one of Service and Method MUST be a non-empty string.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "type" = mkOption {
           description = "Type specifies how to match against the service and/or method.\nSupport: Core (Exact with service and method specified)\n\nSupport: Implementation-specific (Exact with method specified but no service specified)\n\nSupport: Implementation-specific (RegularExpression)";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Exact"
+              "RegularExpression"
+            ]
+          );
         };
       };
 
@@ -1283,11 +1358,16 @@ let
         };
         "sessionName" = mkOption {
           description = "SessionName defines the name of the persistent session token\nwhich may be reflected in the cookie or the header. Users\nshould avoid reusing session names to prevent unintended\nconsequences, such as rejection or unpredictable behavior.\n\nSupport: Implementation-specific";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 128 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of session persistence such as through\nthe use of a header or cookie. Defaults to cookie based session\npersistence.\n\nSupport: Core for \"Cookie\" type\n\nSupport: Extended for \"Header\" type";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Cookie"
+              "Header"
+            ]
+          );
         };
       };
 
@@ -1305,7 +1385,12 @@ let
       options = {
         "lifetimeType" = mkOption {
           description = "LifetimeType specifies whether the cookie has a permanent or\nsession-based lifetime. A permanent cookie persists until its\nspecified expiry time, defined by the Expires or Max-Age cookie\nattributes, while a session cookie is deleted when the current\nsession ends.\n\nWhen set to \"Permanent\", AbsoluteTimeout indicates the\ncookie's lifetime via the Expires or Max-Age cookie attributes\nand is required.\n\nWhen set to \"Session\", AbsoluteTimeout indicates the\nabsolute lifetime of the cookie tracked by the gateway and\nis optional.\n\nDefaults to \"Session\".\n\nSupport: Core for \"Session\" type\n\nSupport: Extended for \"Permanent\" type";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Permanent"
+              "Session"
+            ]
+          );
         };
       };
 
@@ -1335,7 +1420,7 @@ let
         };
         "controllerName" = mkOption {
           description = "ControllerName is a domain/path string that indicates the name of the\ncontroller that wrote this status. This corresponds with the\ncontrollerName field on GatewayClass.\n\nExample: \"example.net/gateway-controller\".\n\nThe format of this field is DOMAIN \"/\" PATH, where DOMAIN and PATH are\nvalid Kubernetes names\n(https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).\n\nControllers MUST populate this field when writing status. Controllers should ensure that\nentries to status populated with their ControllerName are cleaned up when they are no\nlonger necessary.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "parentRef" = mkOption {
           description = "ParentRef corresponds with a ParentRef in the spec that this\nRouteParentStatus struct describes the status of.";
@@ -1355,23 +1440,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -1385,27 +1474,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -1489,11 +1578,11 @@ let
       options = {
         "controllerName" = mkOption {
           description = "ControllerName is the name of the controller that is managing Gateways of\nthis class. The value of this field MUST be a domain prefixed path.\n\nExample: \"example.net/gateway-controller\".\n\nThis field is not mutable and cannot be empty.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "description" = mkOption {
           description = "Description helps describe a GatewayClass with more details.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 64 types.str);
         };
         "parametersRef" = mkOption {
           description = "ParametersRef is a reference to a resource that contains the configuration\nparameters corresponding to the GatewayClass. This is optional if the\ncontroller does not require any additional configuration.\n\nParametersRef can reference a standard Kubernetes resource, i.e. ConfigMap,\nor an implementation-specific custom resource. The resource can be\ncluster-scoped or namespace-scoped.\n\nIf the referent cannot be found, refers to an unsupported kind, or when\nthe data within that resource is malformed, the GatewayClass SHOULD be\nrejected with the \"Accepted\" status condition set to \"False\" and an\n\"InvalidParameters\" reason.\n\nA Gateway for this GatewayClass may provide its own `parametersRef`. When both are specified,\nthe merging behavior is implementation specific.\nIt is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.\n\nSupport: Implementation-specific";
@@ -1512,19 +1601,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent.\nThis field is required when referring to a Namespace-scoped resource and\nMUST be unset when referring to a Cluster-scoped resource.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
       };
 
@@ -1569,23 +1658,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -1621,11 +1714,16 @@ let
         };
         "defaultScope" = mkOption {
           description = "DefaultScope, when set, configures the Gateway as a default Gateway,\nmeaning it will dynamically and implicitly have Routes (e.g. HTTPRoute)\nattached to it, according to the scope configured here.\n\nIf unset (the default) or set to None, the Gateway will not act as a\ndefault Gateway; if set, the Gateway will claim any Route with a\nmatching scope set in its UseDefaultGateway field, subject to the usual\nrules about which routes the Gateway can attach to.\n\nThink carefully before using this functionality! While the normal rules\nabout which Route can apply are still enforced, it is simply easier for\nthe wrong Route to be accidentally attached to this Gateway in this\nconfiguration. If the Gateway operator is not also the operator in\ncontrol of the scope (e.g. namespace) with tight controls and checks on\nwhat kind of workloads and Routes get added in that scope, we strongly\nrecommend not using this just because it seems convenient, and instead\nstick to direct Route attachment.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "None"
+            ]
+          );
         };
         "gatewayClassName" = mkOption {
           description = "GatewayClassName used for this Gateway. This is the name of a\nGatewayClass resource.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "infrastructure" = mkOption {
           description = "Infrastructure defines infrastructure level attributes about this Gateway instance.\n\nSupport: Extended";
@@ -1660,11 +1758,11 @@ let
       options = {
         "type" = mkOption {
           description = "Type of the address.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "value" = mkOption {
           description = "When a value is unspecified, an implementation SHOULD automatically\nassign an address matching the requested type if possible.\n\nIf an implementation does not support an empty value, they MUST set the\n\"Programmed\" condition in status to False with a reason of \"AddressNotAssigned\".\n\nExamples: `1.2.3.4`, `128::1`, `my-ip-address`.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
       };
 
@@ -1695,7 +1793,14 @@ let
       options = {
         "from" = mkOption {
           description = "From indicates where ListenerSets can attach to this Gateway. Possible\nvalues are:\n\n* Same: Only ListenerSets in the same namespace may be attached to this Gateway.\n* Selector: ListenerSets in namespaces selected by the selector may be attached to this Gateway.\n* All: ListenerSets in all namespaces may be attached to this Gateway.\n* None: Only listeners defined in the Gateway's spec are allowed\n\nThe default value None";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "Selector"
+              "Same"
+              "None"
+            ]
+          );
         };
         "selector" = mkOption {
           description = "Selector must be specified when From is set to \"Selector\". In that case,\nonly ListenerSets in Namespaces matching this Selector will be selected by this\nGateway. This field is ignored for other values of \"From\".";
@@ -1761,11 +1866,11 @@ let
       options = {
         "annotations" = mkOption {
           description = "Annotations that SHOULD be applied to any resources created in response to this Gateway.\n\nFor implementations creating other Kubernetes objects, this should be the `metadata.annotations` field on resources.\nFor other implementations, this refers to any relevant (implementation specific) \"annotations\" concepts.\n\nAn implementation may chose to add additional implementation-specific annotations as they see fit.\n\nSupport: Extended";
-          type = types.nullOr (types.attrsOf types.str);
+          type = types.nullOr (types.attrsOf (types.withMaxLength 4096 (types.withMinLength 0 types.str)));
         };
         "labels" = mkOption {
           description = "Labels that SHOULD be applied to any resources created in response to this Gateway.\n\nFor implementations creating other Kubernetes objects, this should be the `metadata.labels` field on resources.\nFor other implementations, this refers to any relevant (implementation specific) \"labels\" concepts.\n\nAn implementation may chose to add additional implementation-specific labels as they see fit.\n\nIf an implementation maps these labels to Pods, or any other resource that would need to be recreated when labels\nchange, it SHOULD clearly warn about this behavior in documentation.\n\nSupport: Extended";
-          type = types.nullOr (types.attrsOf types.str);
+          type = types.nullOr (types.attrsOf (types.withMaxLength 63 (types.withMinLength 0 types.str)));
         };
         "parametersRef" = mkOption {
           description = "ParametersRef is a reference to a resource that contains the configuration\nparameters corresponding to the Gateway. This is optional if the\ncontroller does not require any additional configuration.\n\nThis follows the same semantics as GatewayClass's `parametersRef`, but on a per-Gateway basis\n\nThe Gateway's GatewayClass may provide its own `parametersRef`. When both are specified,\nthe merging behavior is implementation specific.\nIt is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.\n\nIf the referent cannot be found, refers to an unsupported kind, or when\nthe data within that resource is malformed, the Gateway SHOULD be\nrejected with the \"Accepted\" status condition set to \"False\" and an\n\"InvalidParameters\" reason.\n\nSupport: Implementation-specific";
@@ -1787,15 +1892,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -1811,19 +1916,19 @@ let
         };
         "hostname" = mkOption {
           description = "Hostname specifies the virtual hostname to match for protocol types that\ndefine this concept. When unspecified, all hostnames are matched. This\nfield is ignored for protocols that don't require hostname based\nmatching.\n\nImplementations MUST apply Hostname matching appropriately for each of\nthe following protocols:\n\n* TLS: The Listener Hostname MUST match the SNI.\n* HTTP: The Listener Hostname MUST match the Host header of the request.\n* HTTPS: The Listener Hostname SHOULD match both the SNI and Host header.\n  Note that this does not require the SNI and Host header to be the same.\n  The semantics of this are described in more detail below.\n\nTo ensure security, Section 11.1 of RFC-6066 emphasizes that server\nimplementations that rely on SNI hostname matching MUST also verify\nhostnames within the application protocol.\n\nSection 9.1.2 of RFC-7540 provides a mechanism for servers to reject the\nreuse of a connection by responding with the HTTP 421 Misdirected Request\nstatus code. This indicates that the origin server has rejected the\nrequest because it appears to have been misdirected.\n\nTo detect misdirected requests, Gateways SHOULD match the authority of\nthe requests with all the SNI hostname(s) configured across all the\nGateway Listeners on the same port and protocol:\n\n* If another Listener has an exact match or more specific wildcard entry,\n  the Gateway SHOULD return a 421.\n* If the current Listener (selected by SNI matching during ClientHello)\n  does not match the Host:\n    * If another Listener does match the Host, the Gateway SHOULD return a\n      421.\n    * If no other Listener matches the Host, the Gateway MUST return a\n      404.\n\nFor HTTPRoute and TLSRoute resources, there is an interaction with the\n`spec.hostnames` array. When both listener and route specify hostnames,\nthere MUST be an intersection between the values for a Route to be\naccepted. For more information, refer to the Route specific Hostnames\ndocumentation.\n\nHostnames that are prefixed with a wildcard label (`*.`) are interpreted\nas a suffix match. That means that a match for `*.example.com` would match\nboth `test.example.com`, and `foo.test.example.com`, but not `example.com`.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the Listener. This name MUST be unique within a\nGateway.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "port" = mkOption {
           description = "Port is the network port. Multiple listeners may use the\nsame port, subject to the Listener compatibility rules.\n\nSupport: Core";
-          type = types.int;
+          type = types.withMaximum 65535 (types.withMinimum 1 types.int);
         };
         "protocol" = mkOption {
           description = "Protocol specifies the network protocol this listener expects to receive.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 255 (types.withMinLength 1 types.str);
         };
         "tls" = mkOption {
           description = "TLS is the TLS configuration for the Listener. This field is required if\nthe Protocol field is \"HTTPS\" or \"TLS\". It is invalid to set this field\nif the Protocol field is \"HTTP\", \"TCP\", or \"UDP\".\n\nThe association of SNIs to Certificate defined in ListenerTLSConfig is\ndefined based on the Hostname field for this listener.\n\nThe GatewayClass MUST use the longest matching SNI out of all\navailable certificates for any TLS handshake.\n\nSupport: Core";
@@ -1866,11 +1971,11 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the Route.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the kind of the Route.";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
       };
 
@@ -1884,7 +1989,13 @@ let
       options = {
         "from" = mkOption {
           description = "From indicates where Routes will be selected for this Gateway. Possible\nvalues are:\n\n* All: Routes in all namespaces may be used by this Gateway.\n* Selector: Routes in namespaces selected by the selector may be used by\n  this Gateway.\n* Same: Only Routes in the same namespace may be used by this Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "Selector"
+              "Same"
+            ]
+          );
         };
         "selector" = mkOption {
           description = "Selector must be specified when From is set to \"Selector\". In that case,\nonly Routes in Namespaces matching this Selector will be selected by this\nGateway. This field is ignored for other values of \"From\".\n\nSupport: Core";
@@ -1961,11 +2072,16 @@ let
         };
         "mode" = mkOption {
           description = "Mode defines the TLS behavior for the TLS session initiated by the client.\nThere are two possible modes:\n\n- Terminate: The TLS session between the downstream client and the\n  Gateway is terminated at the Gateway. This mode requires certificates\n  to be specified in some way, such as populating the certificateRefs\n  field.\n- Passthrough: The TLS session is NOT terminated by the Gateway. This\n  implies that the Gateway can't decipher the TLS stream except for\n  the ClientHello message of the TLS protocol. The certificateRefs field\n  is ignored in this mode.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Terminate"
+              "Passthrough"
+            ]
+          );
         };
         "options" = mkOption {
           description = "Options are a list of key/value pairs to enable extended TLS\nconfiguration for each implementation. For example, configuring the\nminimum TLS version or supported cipher suites.\n\nA set of common keys MAY be defined by the API in the future. To avoid\nany ambiguity, implementation-specific definitions MUST use\ndomain-prefixed names, such as `example.com/my-custom-option`.\nUn-prefixed names are reserved for key names defined by Gateway API.\n\nSupport: Implementation-specific";
-          type = types.nullOr (types.attrsOf types.str);
+          type = types.nullOr (types.attrsOf (types.withMaxLength 4096 (types.withMinLength 0 types.str)));
         };
       };
 
@@ -1981,19 +2097,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"Secret\".";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referenced object. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
       };
 
@@ -2044,19 +2160,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"Secret\".";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referenced object. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
       };
 
@@ -2117,7 +2233,12 @@ let
         };
         "mode" = mkOption {
           description = "FrontendValidationMode defines the mode for validating the client certificate.\nThere are two possible modes:\n\n- AllowValidOnly: In this mode, the gateway will accept connections only if\n  the client presents a valid certificate. This certificate must successfully\n  pass validation against the CA certificates specified in `CACertificateRefs`.\n- AllowInsecureFallback: In this mode, the gateway will accept connections\n  even if the client certificate is not presented or fails verification.\n\n  This approach delegates client authorization to the backend and introduce\n  a significant security risk. It should be used in testing environments or\n  on a temporary basis in non-testing environments.\n\nDefaults to AllowValidOnly.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "AllowValidOnly"
+              "AllowInsecureFallback"
+            ]
+          );
         };
       };
 
@@ -2131,19 +2252,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen set to the empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"ConfigMap\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referenced object. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
       };
 
@@ -2157,7 +2278,7 @@ let
       options = {
         "port" = mkOption {
           description = "The Port indicates the Port Number to which the TLS configuration will be\napplied. This configuration will be applied to all Listeners handling HTTPS\ntraffic that match this port.\n\nSupport: Core";
-          type = types.int;
+          type = types.withMaximum 65535 (types.withMinimum 1 types.int);
         };
         "tls" = mkOption {
           description = "TLS store the configuration that will be applied to all Listeners handling\nHTTPS traffic and matching given port.\n\nSupport: Core";
@@ -2198,7 +2319,12 @@ let
         };
         "mode" = mkOption {
           description = "FrontendValidationMode defines the mode for validating the client certificate.\nThere are two possible modes:\n\n- AllowValidOnly: In this mode, the gateway will accept connections only if\n  the client presents a valid certificate. This certificate must successfully\n  pass validation against the CA certificates specified in `CACertificateRefs`.\n- AllowInsecureFallback: In this mode, the gateway will accept connections\n  even if the client certificate is not presented or fails verification.\n\n  This approach delegates client authorization to the backend and introduce\n  a significant security risk. It should be used in testing environments or\n  on a temporary basis in non-testing environments.\n\nDefaults to AllowValidOnly.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "AllowValidOnly"
+              "AllowInsecureFallback"
+            ]
+          );
         };
       };
 
@@ -2212,19 +2338,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen set to the empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"ConfigMap\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referenced object. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
       };
 
@@ -2276,11 +2402,11 @@ let
       options = {
         "type" = mkOption {
           description = "Type of the address.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "value" = mkOption {
           description = "Value of the address. The validity of the values will depend\non the type and support by the controller.\n\nExamples: `1.2.3.4`, `128::1`, `my-ip-address`.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -2298,23 +2424,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -2336,7 +2466,7 @@ let
         };
         "name" = mkOption {
           description = "Name is the name of the Listener that this status corresponds to.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "supportedKinds" = mkOption {
           description = "SupportedKinds is the list indicating the Kinds supported by this\nlistener. This MUST represent the kinds supported by an implementation for\nthat Listener configuration.\n\nIf kinds are specified in Spec that are not supported, they MUST NOT\nappear in this list and an implementation MUST set the \"ResolvedRefs\"\ncondition to \"False\" with the \"InvalidRouteKinds\" reason. If both valid\nand invalid Route kinds are specified, the implementation MUST\nreference the valid Route kinds that have been specified.";
@@ -2360,23 +2490,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -2390,11 +2524,11 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the Route.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the kind of the Route.";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
       };
 
@@ -2441,7 +2575,7 @@ let
       options = {
         "hostnames" = mkOption {
           description = "Hostnames defines a set of hostnames that should match against the HTTP Host\nheader to select a HTTPRoute used to process the request. Implementations\nMUST ignore any port value specified in the HTTP Host header while\nperforming a match and (absent of any applicable header modification\nconfiguration) MUST forward this header unmodified to the backend.\n\nValid values for Hostnames are determined by RFC 1123 definition of a\nhostname with 2 notable exceptions:\n\n1. IPs are not allowed.\n2. A hostname may be prefixed with a wildcard label (`*.`). The wildcard\n   label must appear by itself as the first label.\n\nIf a hostname is specified by both the Listener and HTTPRoute, there\nmust be at least one intersecting hostname for the HTTPRoute to be\nattached to the Listener. For example:\n\n* A Listener with `test.example.com` as the hostname matches HTTPRoutes\n  that have either not specified any hostnames, or have specified at\n  least one of `test.example.com` or `*.example.com`.\n* A Listener with `*.example.com` as the hostname matches HTTPRoutes\n  that have either not specified any hostnames or have specified at least\n  one hostname that matches the Listener hostname. For example,\n  `*.example.com`, `test.example.com`, and `foo.test.example.com` would\n  all match. On the other hand, `example.com` and `test.example.net` would\n  not match.\n\nHostnames that are prefixed with a wildcard label (`*.`) are interpreted\nas a suffix match. That means that a match for `*.example.com` would match\nboth `test.example.com`, and `foo.test.example.com`, but not `example.com`.\n\nIf both the Listener and HTTPRoute have specified hostnames, any\nHTTPRoute hostnames that do not match the Listener hostname MUST be\nignored. For example, if a Listener specified `*.example.com`, and the\nHTTPRoute specified `test.example.com` and `test.example.net`,\n`test.example.net` must not be considered for a match.\n\nIf both the Listener and HTTPRoute have specified hostnames, and none\nmatch with the criteria above, then the HTTPRoute is not accepted. The\nimplementation must raise an 'Accepted' Condition with a status of\n`False` in the corresponding RouteParentStatus.\n\nIn the event that multiple HTTPRoutes specify intersecting hostnames (e.g.\noverlapping wildcard matching and exact matching hostnames), precedence must\nbe given to rules from the HTTPRoute with the largest number of:\n\n* Characters in a matching non-wildcard hostname.\n* Characters in a matching hostname.\n\nIf ties exist across multiple Routes, the matching precedence rules for\nHTTPRouteMatches takes over.\n\nSupport: Core";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 253 (types.withMinLength 1 types.str)));
         };
         "parentRefs" = mkOption {
           description = "ParentRefs references the resources (usually Gateways) that a Route wants\nto be attached to. Note that the referenced parent resource needs to\nallow this for the attachment to be complete. For Gateways, that means\nthe Gateway needs to allow attachment from Routes of this kind and\nnamespace. For Services, that means the Service must either be in the same\nnamespace for a \"producer\" route, or the mesh implementation must support\nand allow \"consumer\" routes for the referenced Service. ReferenceGrant is\nnot applicable for governing ParentRefs to Services - it is not possible to\ncreate a \"producer\" route for a Service in a different namespace from the\nRoute.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nThis API may be extended in the future to support additional kinds of parent\nresources.\n\nParentRefs must be _distinct_. This means either that:\n\n* They select different objects.  If this is the case, then parentRef\n  entries are distinct. In terms of fields, this means that the\n  multi-part key defined by `group`, `kind`, `namespace`, and `name` must\n  be unique across all parentRef entries in the Route.\n* They do not select different objects, but for each optional field used,\n  each ParentRef that selects the same object must set the same set of\n  optional fields to different values. If one ParentRef sets a\n  combination of optional fields, all must set the same combination.\n\nSome examples:\n\n* If one ParentRef sets `sectionName`, all ParentRefs referencing the\n  same object must also set `sectionName`.\n* If one ParentRef sets `port`, all ParentRefs referencing the same\n  object must also set `port`.\n* If one ParentRef sets `sectionName` and `port`, all ParentRefs\n  referencing the same object must also set `sectionName` and `port`.\n\nIt is possible to separately reference multiple distinct objects that may\nbe collapsed by an implementation. For example, some implementations may\nchoose to merge compatible Gateway Listeners together. If that is the\ncase, the list of routes attached to those resources should also be\nmerged.\n\nNote that for ParentRefs that cross namespace boundaries, there are specific\nrules. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example,\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable other kinds of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.";
@@ -2459,7 +2593,12 @@ let
         };
         "useDefaultGateways" = mkOption {
           description = "UseDefaultGateways indicates the default Gateway scope to use for this\nRoute. If unset (the default) or set to None, the Route will not be\nattached to any default Gateway; if set, it will be attached to any\ndefault Gateway supporting the named scope, subject to the usual rules\nabout which Routes a Gateway is allowed to claim.\n\nThink carefully before using this functionality! The set of default\nGateways supporting the requested scope can change over time without\nany notice to the Route author, and in many situations it will not be\nappropriate to request a default Gateway for a given Route -- for\nexample, a Route with specific security requirements should almost\ncertainly not use a default Gateway.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "None"
+            ]
+          );
         };
       };
 
@@ -2476,27 +2615,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -2535,7 +2674,7 @@ let
         };
         "name" = mkOption {
           description = "Name is the name of the route rule. This name MUST be unique within a Route if it is set.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "retry" = mkOption {
           description = "Retry defines the configuration for when to retry an HTTP request.\n\nSupport: Extended";
@@ -2575,27 +2714,27 @@ let
         };
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "weight" = mkOption {
           description = "Weight specifies the proportion of requests forwarded to the referenced\nbackend. This is computed as weight/(sum of all weights in this\nBackendRefs list). For non-zero values, there may be some epsilon from\nthe exact proportion defined here depending on the precision an\nimplementation supports. Weight is not a percentage and the sum of\nweights does not need to equal 100.\n\nIf only one backend is specified and it has a weight greater than 0, 100%\nof the traffic is forwarded to that backend. If weight is set to 0, no\ntraffic should be forwarded for this entry. If unspecified, weight\ndefaults to 1.\n\nSupport for this field varies based on the context where used.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 1000000 (types.withMinimum 0 types.int));
         };
       };
 
@@ -2656,7 +2795,16 @@ let
         };
         "type" = mkOption {
           description = "Type identifies the type of filter to apply. As with other API fields,\ntypes are classified into three conformance levels:\n\n- Core: Filter types and their corresponding configuration defined by\n  \"Support: Core\" in this package, e.g. \"RequestHeaderModifier\". All\n  implementations must support core filters.\n\n- Extended: Filter types and their corresponding configuration defined by\n  \"Support: Extended\" in this package, e.g. \"RequestMirror\". Implementers\n  are encouraged to support extended filters.\n\n- Implementation-specific: Filters that are defined and supported by\n  specific vendors.\n  In the future, filters showing convergence in behavior across multiple\n  implementations will be considered for inclusion in extended or core\n  conformance levels. Filter-specific configuration for such filters\n  is specified using the ExtensionRef field. `Type` should be set to\n  \"ExtensionRef\" for custom filters.\n\nImplementers are encouraged to define custom implementation types to\nextend the core API with implementation-specific behavior.\n\nIf a reference to a custom filter type cannot be resolved, the filter\nMUST NOT be skipped. Instead, requests that would have been processed by\nthat filter MUST receive a HTTP error response.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "RequestHeaderModifier"
+            "ResponseHeaderModifier"
+            "RequestMirror"
+            "RequestRedirect"
+            "URLRewrite"
+            "ExtensionRef"
+            "CORS"
+            "ExternalAuth"
+          ];
         };
         "urlRewrite" = mkOption {
           description = "URLRewrite defines a schema for a filter that modifies a request during forwarding.\n\nSupport: Extended";
@@ -2687,23 +2835,38 @@ let
         };
         "allowHeaders" = mkOption {
           description = "AllowHeaders indicates which HTTP request headers are supported for\naccessing the requested resource.\n\nHeader names are not case-sensitive.\n\nMultiple header names in the value of the `Access-Control-Allow-Headers`\nresponse header are separated by a comma (\",\").\n\nWhen the `AllowHeaders` field is configured with one or more headers, the\ngateway must return the `Access-Control-Allow-Headers` response header\nwhich value is present in the `AllowHeaders` field.\n\nIf any header name in the `Access-Control-Request-Headers` request header\nis not included in the list of header names specified by the response\nheader `Access-Control-Allow-Headers`, it will present an error on the\nclient side.\n\nIf any header name in the `Access-Control-Allow-Headers` response header\ndoes not recognize by the client, it will also occur an error on the\nclient side.\n\nA wildcard indicates that the requests with all HTTP headers are allowed.\nIf config contains the wildcard \"*\" in allowHeaders and the request is\nnot credentialed, the `Access-Control-Allow-Headers` response header\ncan either use the `*` wildcard or the value of\nAccess-Control-Request-Headers from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Headers` response header. When\nalso the `AllowCredentials` field is true and `AllowHeaders` field\nis specified with the `*` wildcard, the gateway must specify one or more\nHTTP headers in the value of the `Access-Control-Allow-Headers` response\nheader. The value of the header `Access-Control-Allow-Headers` is same as\nthe `Access-Control-Request-Headers` header provided by the client. If\nthe header `Access-Control-Request-Headers` is not included in the\nrequest, the gateway will omit the `Access-Control-Allow-Headers`\nresponse header, instead of specifying the `*` wildcard.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 256 (types.withMinLength 1 types.str)));
         };
         "allowMethods" = mkOption {
           description = "AllowMethods indicates which HTTP methods are supported for accessing the\nrequested resource.\n\nValid values are any method defined by RFC9110, along with the special\nvalue `*`, which represents all HTTP methods are allowed.\n\nMethod names are case-sensitive, so these values are also case-sensitive.\n(See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)\n\nMultiple method names in the value of the `Access-Control-Allow-Methods`\nresponse header are separated by a comma (\",\").\n\nA CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.\n(See https://fetch.spec.whatwg.org/#cors-safelisted-method) The\nCORS-safelisted methods are always allowed, regardless of whether they\nare specified in the `AllowMethods` field.\n\nWhen the `AllowMethods` field is configured with one or more methods, the\ngateway must return the `Access-Control-Allow-Methods` response header\nwhich value is present in the `AllowMethods` field.\n\nIf the HTTP method of the `Access-Control-Request-Method` request header\nis not included in the list of methods specified by the response header\n`Access-Control-Allow-Methods`, it will present an error on the client\nside.\n\nIf config contains the wildcard \"*\" in allowMethods and the request is\nnot credentialed, the `Access-Control-Allow-Methods` response header\ncan either use the `*` wildcard or the value of\nAccess-Control-Request-Method from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Methods` response header. When\nalso the `AllowCredentials` field is true and `AllowMethods` field\nspecified with the `*` wildcard, the gateway must specify one HTTP method\nin the value of the Access-Control-Allow-Methods response header. The\nvalue of the header `Access-Control-Allow-Methods` is same as the\n`Access-Control-Request-Method` header provided by the client. If the\nheader `Access-Control-Request-Method` is not included in the request,\nthe gateway will omit the `Access-Control-Allow-Methods` response header,\ninstead of specifying the `*` wildcard.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (
+            types.listOf (
+              types.enum [
+                "GET"
+                "HEAD"
+                "POST"
+                "PUT"
+                "DELETE"
+                "CONNECT"
+                "OPTIONS"
+                "TRACE"
+                "PATCH"
+                "*"
+              ]
+            )
+          );
         };
         "allowOrigins" = mkOption {
           description = "AllowOrigins indicates whether the response can be shared with requested\nresource from the given `Origin`.\n\nThe `Origin` consists of a scheme and a host, with an optional port, and\ntakes the form `<scheme>://<host>(:<port>)`.\n\nValid values for scheme are: `http` and `https`.\n\nValid values for port are any integer between 1 and 65535 (the list of\navailable TCP/UDP ports). Note that, if not included, port `80` is\nassumed for `http` scheme origins, and port `443` is assumed for `https`\norigins. This may affect origin matching.\n\nThe host part of the origin may contain the wildcard character `*`. These\nwildcard characters behave as follows:\n\n* `*` is a greedy match to the _left_, including any number of\n  DNS labels to the left of its position. This also means that\n  `*` will include any number of period `.` characters to the\n  left of its position.\n* A wildcard by itself matches all hosts.\n\nAn origin value that includes _only_ the `*` character indicates requests\nfrom all `Origin`s are allowed.\n\nWhen the `AllowOrigins` field is configured with multiple origins, it\nmeans the server supports clients from multiple origins. If the request\n`Origin` matches the configured allowed origins, the gateway must return\nthe given `Origin` and sets value of the header\n`Access-Control-Allow-Origin` same as the `Origin` header provided by the\nclient.\n\nThe status code of a successful response to a \"preflight\" request is\nalways an OK status (i.e., 204 or 200).\n\nIf the request `Origin` does not match the configured allowed origins,\nthe gateway returns 204/200 response but doesn't set the relevant\ncross-origin response headers. Alternatively, the gateway responds with\n403 status to the \"preflight\" request is denied, coupled with omitting\nthe CORS headers. The cross-origin request fails on the client side.\nTherefore, the client doesn't attempt the actual cross-origin request.\n\nConversely, if the request `Origin` matches one of the configured\nallowed origins, the gateway sets the response header\n`Access-Control-Allow-Origin` to the same value as the `Origin`\nheader provided by the client.\n\nWhen config has the wildcard (\"*\") in allowOrigins, and the request\nis not credentialed (e.g., it is a preflight request), the\n`Access-Control-Allow-Origin` response header either contains the\nwildcard as well or the Origin from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Origin` response header. When\nalso the `AllowCredentials` field is true and `AllowOrigins` field\nspecified with the `*` wildcard, the gateway must return a single origin\nin the value of the `Access-Control-Allow-Origin` response header,\ninstead of specifying the `*` wildcard. The value of the header\n`Access-Control-Allow-Origin` is same as the `Origin` header provided by\nthe client.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 253 (types.withMinLength 1 types.str)));
         };
         "exposeHeaders" = mkOption {
           description = "ExposeHeaders indicates which HTTP response headers can be exposed\nto client-side scripts in response to a cross-origin request.\n\nA CORS-safelisted response header is an HTTP header in a CORS response\nthat it is considered safe to expose to the client scripts.\nThe CORS-safelisted response headers include the following headers:\n`Cache-Control`\n`Content-Language`\n`Content-Length`\n`Content-Type`\n`Expires`\n`Last-Modified`\n`Pragma`\n(See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)\nThe CORS-safelisted response headers are exposed to client by default.\n\nWhen an HTTP header name is specified using the `ExposeHeaders` field,\nthis additional header will be exposed as part of the response to the\nclient.\n\nHeader names are not case-sensitive.\n\nMultiple header names in the value of the `Access-Control-Expose-Headers`\nresponse header are separated by a comma (\",\").\n\nA wildcard indicates that the responses with all HTTP headers are exposed\nto clients. The `Access-Control-Expose-Headers` response header can only\nuse `*` wildcard as value when the request is not credentialed.\n\nWhen the `exposeHeaders` config field contains the \"*\" wildcard and\nthe request is credentialed, the gateway cannot use the `*` wildcard in\nthe `Access-Control-Expose-Headers` response header.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 256 (types.withMinLength 1 types.str)));
         };
         "maxAge" = mkOption {
           description = "MaxAge indicates the duration (in seconds) for the client to cache the\nresults of a \"preflight\" request.\n\nThe information provided by the `Access-Control-Allow-Methods` and\n`Access-Control-Allow-Headers` response headers can be cached by the\nclient until the time specified by `Access-Control-Max-Age` elapses.\n\nThe default value of `Access-Control-Max-Age` response header is 5\n(seconds).\n\nWhen the `MaxAge` field is unspecified, the gateway sets the response\nheader \"Access-Control-Max-Age: 5\" by default.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 1 types.int);
         };
       };
 
@@ -2722,15 +2885,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"HTTPRoute\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -2764,7 +2927,10 @@ let
         };
         "protocol" = mkOption {
           description = "ExternalAuthProtocol describes which protocol to use when communicating with an\next_authz authorization server.\n\nWhen this is set to GRPC, each backend must use the Envoy ext_authz protocol\non the port specified in `backendRefs`. Requests and responses are defined\nin the protobufs explained at:\nhttps://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto\n\nWhen this is set to HTTP, each backend must respond with a `200` status\ncode in on a successful authorization. Any other code is considered\nan authorization failure.\n\nFeature Names:\nGRPC Support - HTTPRouteExternalAuthGRPC\nHTTP Support - HTTPRouteExternalAuthHTTP";
-          type = types.str;
+          type = types.enum [
+            "HTTP"
+            "GRPC"
+          ];
         };
       };
 
@@ -2780,23 +2946,23 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
@@ -2849,7 +3015,7 @@ let
         };
         "path" = mkOption {
           description = "Path sets the prefix that paths from the client request will have added\nwhen forwarded to the authorization server.\n\nWhen empty or unspecified, no prefix is added.\n\nValid values are the same as the \"value\" regex for path values in the `match`\nstanza, and the validation regex will screen out invalid paths in the same way.\nEven with the validation, implementations MUST sanitize this input before using it\ndirectly.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
       };
 
@@ -2901,11 +3067,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -2917,11 +3083,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -2943,7 +3109,7 @@ let
         };
         "percent" = mkOption {
           description = "Percent represents the percentage of requests that should be\nmirrored to BackendRef. Its minimum value is 0 (indicating 0% of\nrequests) and its maximum value is 100 (indicating 100% of requests).\n\nOnly one of Fraction or Percent may be specified. If neither field\nis specified, 100% of requests will be mirrored.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 100 (types.withMinimum 0 types.int));
         };
       };
 
@@ -2958,23 +3124,23 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
@@ -2991,11 +3157,11 @@ let
       options = {
         "denominator" = mkOption {
           description = "";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 1 types.int);
         };
         "numerator" = mkOption {
           description = "";
-          type = types.int;
+          type = types.withMinimum 0 types.int;
         };
       };
 
@@ -3009,7 +3175,7 @@ let
       options = {
         "hostname" = mkOption {
           description = "Hostname is the hostname to be used in the value of the `Location`\nheader in the response.\nWhen empty, the hostname in the `Host` header of the request is used.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "path" = mkOption {
           description = "Path defines parameters used to modify the path of the incoming request.\nThe modified path is then used to construct the `Location` header. When\nempty, the request path is used as-is.\n\nSupport: Extended";
@@ -3019,15 +3185,28 @@ let
         };
         "port" = mkOption {
           description = "Port is the port to be used in the value of the `Location`\nheader in the response.\n\nIf no port is specified, the redirect port MUST be derived using the\nfollowing rules:\n\n* If redirect scheme is not-empty, the redirect port MUST be the well-known\n  port associated with the redirect scheme. Specifically \"http\" to port 80\n  and \"https\" to port 443. If the redirect scheme does not have a\n  well-known port, the listener port of the Gateway SHOULD be used.\n* If redirect scheme is empty, the redirect port MUST be the Gateway\n  Listener port.\n\nImplementations SHOULD NOT add the port number in the 'Location'\nheader in the following cases:\n\n* A Location header that will use HTTP (whether that is determined via\n  the Listener protocol or the Scheme field) _and_ use port 80.\n* A Location header that will use HTTPS (whether that is determined via\n  the Listener protocol or the Scheme field) _and_ use port 443.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "scheme" = mkOption {
           description = "Scheme is the scheme to be used in the value of the `Location` header in\nthe response. When empty, the scheme of the request is used.\n\nScheme redirects can affect the port of the redirect, for more information,\nrefer to the documentation for the port field of this filter.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "http"
+              "https"
+            ]
+          );
         };
         "statusCode" = mkOption {
           description = "StatusCode is the HTTP status code to be used in response.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.\n\nSupport: Core";
-          type = types.nullOr types.int;
+          type = types.nullOr (
+            types.enum [
+              301
+              302
+              303
+              307
+              308
+            ]
+          );
         };
       };
 
@@ -3045,15 +3224,18 @@ let
       options = {
         "replaceFullPath" = mkOption {
           description = "ReplaceFullPath specifies the value with which to replace the full path\nof a request during a rewrite or redirect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "replacePrefixMatch" = mkOption {
           description = "ReplacePrefixMatch specifies the value with which to replace the prefix\nmatch of a request during a rewrite or redirect. For example, a request\nto \"/foo/bar\" with a prefix match of \"/foo\" and a ReplacePrefixMatch\nof \"/xyz\" would be modified to \"/xyz/bar\".\n\nNote that this matches the behavior of the PathPrefix match type. This\nmatches full path elements. A path element refers to the list of labels\nin the path split by the `/` separator. When specified, a trailing `/` is\nignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all\nmatch the prefix `/abc`, but the path `/abcd` would not.\n\nReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.\nUsing any other HTTPRouteMatch type on the same HTTPRouteRule will result in\nthe implementation setting the Accepted Condition for the Route to `status: False`.\n\nRequest Path | Prefix Match | Replace Prefix | Modified Path";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of path modifier. Additional types may be\nadded in a future release of the API.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "ReplaceFullPath"
+            "ReplacePrefixMatch"
+          ];
         };
       };
 
@@ -3104,11 +3286,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -3120,11 +3302,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -3136,7 +3318,7 @@ let
       options = {
         "hostname" = mkOption {
           description = "Hostname is the value to be used to replace the Host header value during\nforwarding.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "path" = mkOption {
           description = "Path defines a path rewrite.\n\nSupport: Extended";
@@ -3157,15 +3339,18 @@ let
       options = {
         "replaceFullPath" = mkOption {
           description = "ReplaceFullPath specifies the value with which to replace the full path\nof a request during a rewrite or redirect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "replacePrefixMatch" = mkOption {
           description = "ReplacePrefixMatch specifies the value with which to replace the prefix\nmatch of a request during a rewrite or redirect. For example, a request\nto \"/foo/bar\" with a prefix match of \"/foo\" and a ReplacePrefixMatch\nof \"/xyz\" would be modified to \"/xyz/bar\".\n\nNote that this matches the behavior of the PathPrefix match type. This\nmatches full path elements. A path element refers to the list of labels\nin the path split by the `/` separator. When specified, a trailing `/` is\nignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all\nmatch the prefix `/abc`, but the path `/abcd` would not.\n\nReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.\nUsing any other HTTPRouteMatch type on the same HTTPRouteRule will result in\nthe implementation setting the Accepted Condition for the Route to `status: False`.\n\nRequest Path | Prefix Match | Replace Prefix | Modified Path";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of path modifier. Additional types may be\nadded in a future release of the API.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "ReplaceFullPath"
+            "ReplacePrefixMatch"
+          ];
         };
       };
 
@@ -3220,7 +3405,16 @@ let
         };
         "type" = mkOption {
           description = "Type identifies the type of filter to apply. As with other API fields,\ntypes are classified into three conformance levels:\n\n- Core: Filter types and their corresponding configuration defined by\n  \"Support: Core\" in this package, e.g. \"RequestHeaderModifier\". All\n  implementations must support core filters.\n\n- Extended: Filter types and their corresponding configuration defined by\n  \"Support: Extended\" in this package, e.g. \"RequestMirror\". Implementers\n  are encouraged to support extended filters.\n\n- Implementation-specific: Filters that are defined and supported by\n  specific vendors.\n  In the future, filters showing convergence in behavior across multiple\n  implementations will be considered for inclusion in extended or core\n  conformance levels. Filter-specific configuration for such filters\n  is specified using the ExtensionRef field. `Type` should be set to\n  \"ExtensionRef\" for custom filters.\n\nImplementers are encouraged to define custom implementation types to\nextend the core API with implementation-specific behavior.\n\nIf a reference to a custom filter type cannot be resolved, the filter\nMUST NOT be skipped. Instead, requests that would have been processed by\nthat filter MUST receive a HTTP error response.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "RequestHeaderModifier"
+            "ResponseHeaderModifier"
+            "RequestMirror"
+            "RequestRedirect"
+            "URLRewrite"
+            "ExtensionRef"
+            "CORS"
+            "ExternalAuth"
+          ];
         };
         "urlRewrite" = mkOption {
           description = "URLRewrite defines a schema for a filter that modifies a request during forwarding.\n\nSupport: Extended";
@@ -3251,23 +3445,38 @@ let
         };
         "allowHeaders" = mkOption {
           description = "AllowHeaders indicates which HTTP request headers are supported for\naccessing the requested resource.\n\nHeader names are not case-sensitive.\n\nMultiple header names in the value of the `Access-Control-Allow-Headers`\nresponse header are separated by a comma (\",\").\n\nWhen the `AllowHeaders` field is configured with one or more headers, the\ngateway must return the `Access-Control-Allow-Headers` response header\nwhich value is present in the `AllowHeaders` field.\n\nIf any header name in the `Access-Control-Request-Headers` request header\nis not included in the list of header names specified by the response\nheader `Access-Control-Allow-Headers`, it will present an error on the\nclient side.\n\nIf any header name in the `Access-Control-Allow-Headers` response header\ndoes not recognize by the client, it will also occur an error on the\nclient side.\n\nA wildcard indicates that the requests with all HTTP headers are allowed.\nIf config contains the wildcard \"*\" in allowHeaders and the request is\nnot credentialed, the `Access-Control-Allow-Headers` response header\ncan either use the `*` wildcard or the value of\nAccess-Control-Request-Headers from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Headers` response header. When\nalso the `AllowCredentials` field is true and `AllowHeaders` field\nis specified with the `*` wildcard, the gateway must specify one or more\nHTTP headers in the value of the `Access-Control-Allow-Headers` response\nheader. The value of the header `Access-Control-Allow-Headers` is same as\nthe `Access-Control-Request-Headers` header provided by the client. If\nthe header `Access-Control-Request-Headers` is not included in the\nrequest, the gateway will omit the `Access-Control-Allow-Headers`\nresponse header, instead of specifying the `*` wildcard.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 256 (types.withMinLength 1 types.str)));
         };
         "allowMethods" = mkOption {
           description = "AllowMethods indicates which HTTP methods are supported for accessing the\nrequested resource.\n\nValid values are any method defined by RFC9110, along with the special\nvalue `*`, which represents all HTTP methods are allowed.\n\nMethod names are case-sensitive, so these values are also case-sensitive.\n(See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)\n\nMultiple method names in the value of the `Access-Control-Allow-Methods`\nresponse header are separated by a comma (\",\").\n\nA CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.\n(See https://fetch.spec.whatwg.org/#cors-safelisted-method) The\nCORS-safelisted methods are always allowed, regardless of whether they\nare specified in the `AllowMethods` field.\n\nWhen the `AllowMethods` field is configured with one or more methods, the\ngateway must return the `Access-Control-Allow-Methods` response header\nwhich value is present in the `AllowMethods` field.\n\nIf the HTTP method of the `Access-Control-Request-Method` request header\nis not included in the list of methods specified by the response header\n`Access-Control-Allow-Methods`, it will present an error on the client\nside.\n\nIf config contains the wildcard \"*\" in allowMethods and the request is\nnot credentialed, the `Access-Control-Allow-Methods` response header\ncan either use the `*` wildcard or the value of\nAccess-Control-Request-Method from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Methods` response header. When\nalso the `AllowCredentials` field is true and `AllowMethods` field\nspecified with the `*` wildcard, the gateway must specify one HTTP method\nin the value of the Access-Control-Allow-Methods response header. The\nvalue of the header `Access-Control-Allow-Methods` is same as the\n`Access-Control-Request-Method` header provided by the client. If the\nheader `Access-Control-Request-Method` is not included in the request,\nthe gateway will omit the `Access-Control-Allow-Methods` response header,\ninstead of specifying the `*` wildcard.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (
+            types.listOf (
+              types.enum [
+                "GET"
+                "HEAD"
+                "POST"
+                "PUT"
+                "DELETE"
+                "CONNECT"
+                "OPTIONS"
+                "TRACE"
+                "PATCH"
+                "*"
+              ]
+            )
+          );
         };
         "allowOrigins" = mkOption {
           description = "AllowOrigins indicates whether the response can be shared with requested\nresource from the given `Origin`.\n\nThe `Origin` consists of a scheme and a host, with an optional port, and\ntakes the form `<scheme>://<host>(:<port>)`.\n\nValid values for scheme are: `http` and `https`.\n\nValid values for port are any integer between 1 and 65535 (the list of\navailable TCP/UDP ports). Note that, if not included, port `80` is\nassumed for `http` scheme origins, and port `443` is assumed for `https`\norigins. This may affect origin matching.\n\nThe host part of the origin may contain the wildcard character `*`. These\nwildcard characters behave as follows:\n\n* `*` is a greedy match to the _left_, including any number of\n  DNS labels to the left of its position. This also means that\n  `*` will include any number of period `.` characters to the\n  left of its position.\n* A wildcard by itself matches all hosts.\n\nAn origin value that includes _only_ the `*` character indicates requests\nfrom all `Origin`s are allowed.\n\nWhen the `AllowOrigins` field is configured with multiple origins, it\nmeans the server supports clients from multiple origins. If the request\n`Origin` matches the configured allowed origins, the gateway must return\nthe given `Origin` and sets value of the header\n`Access-Control-Allow-Origin` same as the `Origin` header provided by the\nclient.\n\nThe status code of a successful response to a \"preflight\" request is\nalways an OK status (i.e., 204 or 200).\n\nIf the request `Origin` does not match the configured allowed origins,\nthe gateway returns 204/200 response but doesn't set the relevant\ncross-origin response headers. Alternatively, the gateway responds with\n403 status to the \"preflight\" request is denied, coupled with omitting\nthe CORS headers. The cross-origin request fails on the client side.\nTherefore, the client doesn't attempt the actual cross-origin request.\n\nConversely, if the request `Origin` matches one of the configured\nallowed origins, the gateway sets the response header\n`Access-Control-Allow-Origin` to the same value as the `Origin`\nheader provided by the client.\n\nWhen config has the wildcard (\"*\") in allowOrigins, and the request\nis not credentialed (e.g., it is a preflight request), the\n`Access-Control-Allow-Origin` response header either contains the\nwildcard as well or the Origin from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Origin` response header. When\nalso the `AllowCredentials` field is true and `AllowOrigins` field\nspecified with the `*` wildcard, the gateway must return a single origin\nin the value of the `Access-Control-Allow-Origin` response header,\ninstead of specifying the `*` wildcard. The value of the header\n`Access-Control-Allow-Origin` is same as the `Origin` header provided by\nthe client.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 253 (types.withMinLength 1 types.str)));
         };
         "exposeHeaders" = mkOption {
           description = "ExposeHeaders indicates which HTTP response headers can be exposed\nto client-side scripts in response to a cross-origin request.\n\nA CORS-safelisted response header is an HTTP header in a CORS response\nthat it is considered safe to expose to the client scripts.\nThe CORS-safelisted response headers include the following headers:\n`Cache-Control`\n`Content-Language`\n`Content-Length`\n`Content-Type`\n`Expires`\n`Last-Modified`\n`Pragma`\n(See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)\nThe CORS-safelisted response headers are exposed to client by default.\n\nWhen an HTTP header name is specified using the `ExposeHeaders` field,\nthis additional header will be exposed as part of the response to the\nclient.\n\nHeader names are not case-sensitive.\n\nMultiple header names in the value of the `Access-Control-Expose-Headers`\nresponse header are separated by a comma (\",\").\n\nA wildcard indicates that the responses with all HTTP headers are exposed\nto clients. The `Access-Control-Expose-Headers` response header can only\nuse `*` wildcard as value when the request is not credentialed.\n\nWhen the `exposeHeaders` config field contains the \"*\" wildcard and\nthe request is credentialed, the gateway cannot use the `*` wildcard in\nthe `Access-Control-Expose-Headers` response header.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 256 (types.withMinLength 1 types.str)));
         };
         "maxAge" = mkOption {
           description = "MaxAge indicates the duration (in seconds) for the client to cache the\nresults of a \"preflight\" request.\n\nThe information provided by the `Access-Control-Allow-Methods` and\n`Access-Control-Allow-Headers` response headers can be cached by the\nclient until the time specified by `Access-Control-Max-Age` elapses.\n\nThe default value of `Access-Control-Max-Age` response header is 5\n(seconds).\n\nWhen the `MaxAge` field is unspecified, the gateway sets the response\nheader \"Access-Control-Max-Age: 5\" by default.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 1 types.int);
         };
       };
 
@@ -3286,15 +3495,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"HTTPRoute\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -3328,7 +3537,10 @@ let
         };
         "protocol" = mkOption {
           description = "ExternalAuthProtocol describes which protocol to use when communicating with an\next_authz authorization server.\n\nWhen this is set to GRPC, each backend must use the Envoy ext_authz protocol\non the port specified in `backendRefs`. Requests and responses are defined\nin the protobufs explained at:\nhttps://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto\n\nWhen this is set to HTTP, each backend must respond with a `200` status\ncode in on a successful authorization. Any other code is considered\nan authorization failure.\n\nFeature Names:\nGRPC Support - HTTPRouteExternalAuthGRPC\nHTTP Support - HTTPRouteExternalAuthHTTP";
-          type = types.str;
+          type = types.enum [
+            "HTTP"
+            "GRPC"
+          ];
         };
       };
 
@@ -3344,23 +3556,23 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
@@ -3413,7 +3625,7 @@ let
         };
         "path" = mkOption {
           description = "Path sets the prefix that paths from the client request will have added\nwhen forwarded to the authorization server.\n\nWhen empty or unspecified, no prefix is added.\n\nValid values are the same as the \"value\" regex for path values in the `match`\nstanza, and the validation regex will screen out invalid paths in the same way.\nEven with the validation, implementations MUST sanitize this input before using it\ndirectly.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
       };
 
@@ -3465,11 +3677,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -3481,11 +3693,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -3507,7 +3719,7 @@ let
         };
         "percent" = mkOption {
           description = "Percent represents the percentage of requests that should be\nmirrored to BackendRef. Its minimum value is 0 (indicating 0% of\nrequests) and its maximum value is 100 (indicating 100% of requests).\n\nOnly one of Fraction or Percent may be specified. If neither field\nis specified, 100% of requests will be mirrored.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 100 (types.withMinimum 0 types.int));
         };
       };
 
@@ -3522,23 +3734,23 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
@@ -3555,11 +3767,11 @@ let
       options = {
         "denominator" = mkOption {
           description = "";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 1 types.int);
         };
         "numerator" = mkOption {
           description = "";
-          type = types.int;
+          type = types.withMinimum 0 types.int;
         };
       };
 
@@ -3573,7 +3785,7 @@ let
       options = {
         "hostname" = mkOption {
           description = "Hostname is the hostname to be used in the value of the `Location`\nheader in the response.\nWhen empty, the hostname in the `Host` header of the request is used.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "path" = mkOption {
           description = "Path defines parameters used to modify the path of the incoming request.\nThe modified path is then used to construct the `Location` header. When\nempty, the request path is used as-is.\n\nSupport: Extended";
@@ -3583,15 +3795,28 @@ let
         };
         "port" = mkOption {
           description = "Port is the port to be used in the value of the `Location`\nheader in the response.\n\nIf no port is specified, the redirect port MUST be derived using the\nfollowing rules:\n\n* If redirect scheme is not-empty, the redirect port MUST be the well-known\n  port associated with the redirect scheme. Specifically \"http\" to port 80\n  and \"https\" to port 443. If the redirect scheme does not have a\n  well-known port, the listener port of the Gateway SHOULD be used.\n* If redirect scheme is empty, the redirect port MUST be the Gateway\n  Listener port.\n\nImplementations SHOULD NOT add the port number in the 'Location'\nheader in the following cases:\n\n* A Location header that will use HTTP (whether that is determined via\n  the Listener protocol or the Scheme field) _and_ use port 80.\n* A Location header that will use HTTPS (whether that is determined via\n  the Listener protocol or the Scheme field) _and_ use port 443.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "scheme" = mkOption {
           description = "Scheme is the scheme to be used in the value of the `Location` header in\nthe response. When empty, the scheme of the request is used.\n\nScheme redirects can affect the port of the redirect, for more information,\nrefer to the documentation for the port field of this filter.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "http"
+              "https"
+            ]
+          );
         };
         "statusCode" = mkOption {
           description = "StatusCode is the HTTP status code to be used in response.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.\n\nSupport: Core";
-          type = types.nullOr types.int;
+          type = types.nullOr (
+            types.enum [
+              301
+              302
+              303
+              307
+              308
+            ]
+          );
         };
       };
 
@@ -3609,15 +3834,18 @@ let
       options = {
         "replaceFullPath" = mkOption {
           description = "ReplaceFullPath specifies the value with which to replace the full path\nof a request during a rewrite or redirect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "replacePrefixMatch" = mkOption {
           description = "ReplacePrefixMatch specifies the value with which to replace the prefix\nmatch of a request during a rewrite or redirect. For example, a request\nto \"/foo/bar\" with a prefix match of \"/foo\" and a ReplacePrefixMatch\nof \"/xyz\" would be modified to \"/xyz/bar\".\n\nNote that this matches the behavior of the PathPrefix match type. This\nmatches full path elements. A path element refers to the list of labels\nin the path split by the `/` separator. When specified, a trailing `/` is\nignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all\nmatch the prefix `/abc`, but the path `/abcd` would not.\n\nReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.\nUsing any other HTTPRouteMatch type on the same HTTPRouteRule will result in\nthe implementation setting the Accepted Condition for the Route to `status: False`.\n\nRequest Path | Prefix Match | Replace Prefix | Modified Path";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of path modifier. Additional types may be\nadded in a future release of the API.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "ReplaceFullPath"
+            "ReplacePrefixMatch"
+          ];
         };
       };
 
@@ -3668,11 +3896,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -3684,11 +3912,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -3700,7 +3928,7 @@ let
       options = {
         "hostname" = mkOption {
           description = "Hostname is the value to be used to replace the Host header value during\nforwarding.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "path" = mkOption {
           description = "Path defines a path rewrite.\n\nSupport: Extended";
@@ -3721,15 +3949,18 @@ let
       options = {
         "replaceFullPath" = mkOption {
           description = "ReplaceFullPath specifies the value with which to replace the full path\nof a request during a rewrite or redirect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "replacePrefixMatch" = mkOption {
           description = "ReplacePrefixMatch specifies the value with which to replace the prefix\nmatch of a request during a rewrite or redirect. For example, a request\nto \"/foo/bar\" with a prefix match of \"/foo\" and a ReplacePrefixMatch\nof \"/xyz\" would be modified to \"/xyz/bar\".\n\nNote that this matches the behavior of the PathPrefix match type. This\nmatches full path elements. A path element refers to the list of labels\nin the path split by the `/` separator. When specified, a trailing `/` is\nignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all\nmatch the prefix `/abc`, but the path `/abcd` would not.\n\nReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.\nUsing any other HTTPRouteMatch type on the same HTTPRouteRule will result in\nthe implementation setting the Accepted Condition for the Route to `status: False`.\n\nRequest Path | Prefix Match | Replace Prefix | Modified Path";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of path modifier. Additional types may be\nadded in a future release of the API.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "ReplaceFullPath"
+            "ReplacePrefixMatch"
+          ];
         };
       };
 
@@ -3753,7 +3984,19 @@ let
         };
         "method" = mkOption {
           description = "Method specifies HTTP method matcher.\nWhen specified, this route will be matched only if the request has the\nspecified method.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "GET"
+              "HEAD"
+              "POST"
+              "PUT"
+              "DELETE"
+              "CONNECT"
+              "OPTIONS"
+              "TRACE"
+              "PATCH"
+            ]
+          );
         };
         "path" = mkOption {
           description = "Path specifies a HTTP request path matcher. If this field is not\nspecified, a default prefix match on the \"/\" path is provided.";
@@ -3784,15 +4027,20 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, only the first\nentry with an equivalent name MUST be considered for a match. Subsequent\nentries with an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.\n\nWhen a header is repeated in an HTTP request, it is\nimplementation-specific behavior as to how this is represented.\nGenerally, proxies should follow the guidance from the RFC:\nhttps://www.rfc-editor.org/rfc/rfc7230.html#section-3.2.2 regarding\nprocessing a repeated header, with special handling for \"Set-Cookie\".";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "type" = mkOption {
           description = "Type specifies how to match against the value of the header.\n\nSupport: Core (Exact)\n\nSupport: Implementation-specific (RegularExpression)\n\nSince RegularExpression HeaderMatchType has implementation-specific\nconformance, implementations can support POSIX, PCRE or any other dialects\nof regular expressions. Please read the implementation's documentation to\ndetermine the supported dialect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Exact"
+              "RegularExpression"
+            ]
+          );
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -3806,11 +4054,17 @@ let
       options = {
         "type" = mkOption {
           description = "Type specifies how to match against the path Value.\n\nSupport: Core (Exact, PathPrefix)\n\nSupport: Implementation-specific (RegularExpression)";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Exact"
+              "PathPrefix"
+              "RegularExpression"
+            ]
+          );
         };
         "value" = mkOption {
           description = "Value of the HTTP path to match against.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
       };
 
@@ -3825,15 +4079,20 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP query param to be matched. This must be an\nexact string match. (See\nhttps://tools.ietf.org/html/rfc7230#section-2.7.3).\n\nIf multiple entries specify equivalent query param names, only the first\nentry with an equivalent name MUST be considered for a match. Subsequent\nentries with an equivalent query param name MUST be ignored.\n\nIf a query param is repeated in an HTTP request, the behavior is\npurposely left undefined, since different data planes have different\ncapabilities. However, it is *recommended* that implementations should\nmatch against the first value of the param if the data plane supports it,\nas this behavior is expected in other load balancing contexts outside of\nthe Gateway API.\n\nUsers SHOULD NOT route traffic based on repeated query params to guard\nthemselves against potential differences in the implementations.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "type" = mkOption {
           description = "Type specifies how to match against the value of the query parameter.\n\nSupport: Extended (Exact)\n\nSupport: Implementation-specific (RegularExpression)\n\nSince RegularExpression QueryParamMatchType has Implementation-specific\nconformance, implementations can support POSIX, PCRE or any other\ndialects of regular expressions. Please read the implementation's\ndocumentation to determine the supported dialect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Exact"
+              "RegularExpression"
+            ]
+          );
         };
         "value" = mkOption {
           description = "Value is the value of HTTP query param to be matched.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
       };
 
@@ -3855,7 +4114,7 @@ let
         };
         "codes" = mkOption {
           description = "Codes defines the HTTP response status codes for which a backend request\nshould be retried.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.int);
+          type = types.nullOr (types.listOf (types.withMaximum 599 (types.withMinimum 400 types.int)));
         };
       };
 
@@ -3885,11 +4144,16 @@ let
         };
         "sessionName" = mkOption {
           description = "SessionName defines the name of the persistent session token\nwhich may be reflected in the cookie or the header. Users\nshould avoid reusing session names to prevent unintended\nconsequences, such as rejection or unpredictable behavior.\n\nSupport: Implementation-specific";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 128 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of session persistence such as through\nthe use of a header or cookie. Defaults to cookie based session\npersistence.\n\nSupport: Core for \"Cookie\" type\n\nSupport: Extended for \"Header\" type";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Cookie"
+              "Header"
+            ]
+          );
         };
       };
 
@@ -3907,7 +4171,12 @@ let
       options = {
         "lifetimeType" = mkOption {
           description = "LifetimeType specifies whether the cookie has a permanent or\nsession-based lifetime. A permanent cookie persists until its\nspecified expiry time, defined by the Expires or Max-Age cookie\nattributes, while a session cookie is deleted when the current\nsession ends.\n\nWhen set to \"Permanent\", AbsoluteTimeout indicates the\ncookie's lifetime via the Expires or Max-Age cookie attributes\nand is required.\n\nWhen set to \"Session\", AbsoluteTimeout indicates the\nabsolute lifetime of the cookie tracked by the gateway and\nis optional.\n\nDefaults to \"Session\".\n\nSupport: Core for \"Session\" type\n\nSupport: Extended for \"Permanent\" type";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Permanent"
+              "Session"
+            ]
+          );
         };
       };
 
@@ -3956,7 +4225,7 @@ let
         };
         "controllerName" = mkOption {
           description = "ControllerName is a domain/path string that indicates the name of the\ncontroller that wrote this status. This corresponds with the\ncontrollerName field on GatewayClass.\n\nExample: \"example.net/gateway-controller\".\n\nThe format of this field is DOMAIN \"/\" PATH, where DOMAIN and PATH are\nvalid Kubernetes names\n(https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).\n\nControllers MUST populate this field when writing status. Controllers should ensure that\nentries to status populated with their ControllerName are cleaned up when they are no\nlonger necessary.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "parentRef" = mkOption {
           description = "ParentRef corresponds with a ParentRef in the spec that this\nRouteParentStatus struct describes the status of.";
@@ -3976,23 +4245,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -4006,27 +4279,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -4092,15 +4365,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen empty, the Kubernetes core API group is inferred.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is the kind of the referent. Although implementations may support\nadditional resources, the following types are part of the \"Core\"\nsupport level for this field.\n\nWhen used to permit a SecretObjectReference:\n\n* Gateway\n\nWhen used to permit a BackendObjectReference:\n\n* GRPCRoute\n* HTTPRoute\n* TCPRoute\n* TLSRoute\n* UDPRoute";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
       };
 
@@ -4112,15 +4385,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen empty, the Kubernetes core API group is inferred.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is the kind of the referent. Although implementations may support\nadditional resources, the following types are part of the \"Core\"\nsupport level for this field:\n\n* Secret when used to permit a SecretObjectReference\n* Service when used to permit a BackendObjectReference";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent. When unspecified, this policy\nrefers to all resources of the specified Group and Kind in the local\nnamespace.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -4167,7 +4440,7 @@ let
       options = {
         "hostnames" = mkOption {
           description = "Hostnames defines a set of SNI hostnames that should match against the\nSNI attribute of TLS ClientHello message in TLS handshake. This matches\nthe RFC 1123 definition of a hostname with 2 notable exceptions:\n\n1. IPs are not allowed in SNI hostnames per RFC 6066.\n2. A hostname may be prefixed with a wildcard label (`*.`). The wildcard\n   label must appear by itself as the first label.";
-          type = types.listOf types.str;
+          type = types.listOf (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "parentRefs" = mkOption {
           description = "ParentRefs references the resources (usually Gateways) that a Route wants\nto be attached to. Note that the referenced parent resource needs to\nallow this for the attachment to be complete. For Gateways, that means\nthe Gateway needs to allow attachment from Routes of this kind and\nnamespace. For Services, that means the Service must either be in the same\nnamespace for a \"producer\" route, or the mesh implementation must support\nand allow \"consumer\" routes for the referenced Service. ReferenceGrant is\nnot applicable for governing ParentRefs to Services - it is not possible to\ncreate a \"producer\" route for a Service in a different namespace from the\nRoute.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nThis API may be extended in the future to support additional kinds of parent\nresources.\n\nParentRefs must be _distinct_. This means either that:\n\n* They select different objects.  If this is the case, then parentRef\n  entries are distinct. In terms of fields, this means that the\n  multi-part key defined by `group`, `kind`, `namespace`, and `name` must\n  be unique across all parentRef entries in the Route.\n* They do not select different objects, but for each optional field used,\n  each ParentRef that selects the same object must set the same set of\n  optional fields to different values. If one ParentRef sets a\n  combination of optional fields, all must set the same combination.\n\nSome examples:\n\n* If one ParentRef sets `sectionName`, all ParentRefs referencing the\n  same object must also set `sectionName`.\n* If one ParentRef sets `port`, all ParentRefs referencing the same\n  object must also set `port`.\n* If one ParentRef sets `sectionName` and `port`, all ParentRefs\n  referencing the same object must also set `sectionName` and `port`.\n\nIt is possible to separately reference multiple distinct objects that may\nbe collapsed by an implementation. For example, some implementations may\nchoose to merge compatible Gateway Listeners together. If that is the\ncase, the list of routes attached to those resources should also be\nmerged.\n\nNote that for ParentRefs that cross namespace boundaries, there are specific\nrules. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example,\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable other kinds of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.";
@@ -4185,7 +4458,12 @@ let
         };
         "useDefaultGateways" = mkOption {
           description = "UseDefaultGateways indicates the default Gateway scope to use for this\nRoute. If unset (the default) or set to None, the Route will not be\nattached to any default Gateway; if set, it will be attached to any\ndefault Gateway supporting the named scope, subject to the usual rules\nabout which Routes a Gateway is allowed to claim.\n\nThink carefully before using this functionality! The set of default\nGateways supporting the requested scope can change over time without\nany notice to the Route author, and in many situations it will not be\nappropriate to request a default Gateway for a given Route -- for\nexample, a Route with specific security requirements should almost\ncertainly not use a default Gateway.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "None"
+            ]
+          );
         };
       };
 
@@ -4200,27 +4478,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -4246,7 +4524,7 @@ let
         };
         "name" = mkOption {
           description = "Name is the name of the route rule. This name MUST be unique within a Route if it is set.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -4260,27 +4538,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "weight" = mkOption {
           description = "Weight specifies the proportion of requests forwarded to the referenced\nbackend. This is computed as weight/(sum of all weights in this\nBackendRefs list). For non-zero values, there may be some epsilon from\nthe exact proportion defined here depending on the precision an\nimplementation supports. Weight is not a percentage and the sum of\nweights does not need to equal 100.\n\nIf only one backend is specified and it has a weight greater than 0, 100%\nof the traffic is forwarded to that backend. If weight is set to 0, no\ntraffic should be forwarded for this entry. If unspecified, weight\ndefaults to 1.\n\nSupport for this field varies based on the context where used.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 1000000 (types.withMinimum 0 types.int));
         };
       };
 
@@ -4314,7 +4592,7 @@ let
         };
         "controllerName" = mkOption {
           description = "ControllerName is a domain/path string that indicates the name of the\ncontroller that wrote this status. This corresponds with the\ncontrollerName field on GatewayClass.\n\nExample: \"example.net/gateway-controller\".\n\nThe format of this field is DOMAIN \"/\" PATH, where DOMAIN and PATH are\nvalid Kubernetes names\n(https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).\n\nControllers MUST populate this field when writing status. Controllers should ensure that\nentries to status populated with their ControllerName are cleaned up when they are no\nlonger necessary.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "parentRef" = mkOption {
           description = "ParentRef corresponds with a ParentRef in the spec that this\nRouteParentStatus struct describes the status of.";
@@ -4334,23 +4612,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -4364,27 +4646,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -4451,7 +4733,12 @@ let
         };
         "useDefaultGateways" = mkOption {
           description = "UseDefaultGateways indicates the default Gateway scope to use for this\nRoute. If unset (the default) or set to None, the Route will not be\nattached to any default Gateway; if set, it will be attached to any\ndefault Gateway supporting the named scope, subject to the usual rules\nabout which Routes a Gateway is allowed to claim.\n\nThink carefully before using this functionality! The set of default\nGateways supporting the requested scope can change over time without\nany notice to the Route author, and in many situations it will not be\nappropriate to request a default Gateway for a given Route -- for\nexample, a Route with specific security requirements should almost\ncertainly not use a default Gateway.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "None"
+            ]
+          );
         };
       };
 
@@ -4466,27 +4753,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -4512,7 +4799,7 @@ let
         };
         "name" = mkOption {
           description = "Name is the name of the route rule. This name MUST be unique within a Route if it is set.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -4526,27 +4813,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "weight" = mkOption {
           description = "Weight specifies the proportion of requests forwarded to the referenced\nbackend. This is computed as weight/(sum of all weights in this\nBackendRefs list). For non-zero values, there may be some epsilon from\nthe exact proportion defined here depending on the precision an\nimplementation supports. Weight is not a percentage and the sum of\nweights does not need to equal 100.\n\nIf only one backend is specified and it has a weight greater than 0, 100%\nof the traffic is forwarded to that backend. If weight is set to 0, no\ntraffic should be forwarded for this entry. If unspecified, weight\ndefaults to 1.\n\nSupport for this field varies based on the context where used.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 1000000 (types.withMinimum 0 types.int));
         };
       };
 
@@ -4582,7 +4869,7 @@ let
         };
         "controllerName" = mkOption {
           description = "ControllerName is a domain/path string that indicates the name of the\ncontroller that wrote this status. This corresponds with the\ncontrollerName field on GatewayClass.\n\nExample: \"example.net/gateway-controller\".\n\nThe format of this field is DOMAIN \"/\" PATH, where DOMAIN and PATH are\nvalid Kubernetes names\n(https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).\n\nControllers MUST populate this field when writing status. Controllers should ensure that\nentries to status populated with their ControllerName are cleaned up when they are no\nlonger necessary.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "parentRef" = mkOption {
           description = "ParentRef corresponds with a ParentRef in the spec that this\nRouteParentStatus struct describes the status of.";
@@ -4602,23 +4889,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -4632,27 +4923,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -4736,11 +5027,11 @@ let
       options = {
         "controllerName" = mkOption {
           description = "ControllerName is the name of the controller that is managing Gateways of\nthis class. The value of this field MUST be a domain prefixed path.\n\nExample: \"example.net/gateway-controller\".\n\nThis field is not mutable and cannot be empty.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "description" = mkOption {
           description = "Description helps describe a GatewayClass with more details.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 64 types.str);
         };
         "parametersRef" = mkOption {
           description = "ParametersRef is a reference to a resource that contains the configuration\nparameters corresponding to the GatewayClass. This is optional if the\ncontroller does not require any additional configuration.\n\nParametersRef can reference a standard Kubernetes resource, i.e. ConfigMap,\nor an implementation-specific custom resource. The resource can be\ncluster-scoped or namespace-scoped.\n\nIf the referent cannot be found, refers to an unsupported kind, or when\nthe data within that resource is malformed, the GatewayClass SHOULD be\nrejected with the \"Accepted\" status condition set to \"False\" and an\n\"InvalidParameters\" reason.\n\nA Gateway for this GatewayClass may provide its own `parametersRef`. When both are specified,\nthe merging behavior is implementation specific.\nIt is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.\n\nSupport: Implementation-specific";
@@ -4759,19 +5050,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent.\nThis field is required when referring to a Namespace-scoped resource and\nMUST be unset when referring to a Cluster-scoped resource.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
       };
 
@@ -4816,23 +5107,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -4868,11 +5163,16 @@ let
         };
         "defaultScope" = mkOption {
           description = "DefaultScope, when set, configures the Gateway as a default Gateway,\nmeaning it will dynamically and implicitly have Routes (e.g. HTTPRoute)\nattached to it, according to the scope configured here.\n\nIf unset (the default) or set to None, the Gateway will not act as a\ndefault Gateway; if set, the Gateway will claim any Route with a\nmatching scope set in its UseDefaultGateway field, subject to the usual\nrules about which routes the Gateway can attach to.\n\nThink carefully before using this functionality! While the normal rules\nabout which Route can apply are still enforced, it is simply easier for\nthe wrong Route to be accidentally attached to this Gateway in this\nconfiguration. If the Gateway operator is not also the operator in\ncontrol of the scope (e.g. namespace) with tight controls and checks on\nwhat kind of workloads and Routes get added in that scope, we strongly\nrecommend not using this just because it seems convenient, and instead\nstick to direct Route attachment.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "None"
+            ]
+          );
         };
         "gatewayClassName" = mkOption {
           description = "GatewayClassName used for this Gateway. This is the name of a\nGatewayClass resource.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "infrastructure" = mkOption {
           description = "Infrastructure defines infrastructure level attributes about this Gateway instance.\n\nSupport: Extended";
@@ -4907,11 +5207,11 @@ let
       options = {
         "type" = mkOption {
           description = "Type of the address.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "value" = mkOption {
           description = "When a value is unspecified, an implementation SHOULD automatically\nassign an address matching the requested type if possible.\n\nIf an implementation does not support an empty value, they MUST set the\n\"Programmed\" condition in status to False with a reason of \"AddressNotAssigned\".\n\nExamples: `1.2.3.4`, `128::1`, `my-ip-address`.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
       };
 
@@ -4942,7 +5242,14 @@ let
       options = {
         "from" = mkOption {
           description = "From indicates where ListenerSets can attach to this Gateway. Possible\nvalues are:\n\n* Same: Only ListenerSets in the same namespace may be attached to this Gateway.\n* Selector: ListenerSets in namespaces selected by the selector may be attached to this Gateway.\n* All: ListenerSets in all namespaces may be attached to this Gateway.\n* None: Only listeners defined in the Gateway's spec are allowed\n\nThe default value None";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "Selector"
+              "Same"
+              "None"
+            ]
+          );
         };
         "selector" = mkOption {
           description = "Selector must be specified when From is set to \"Selector\". In that case,\nonly ListenerSets in Namespaces matching this Selector will be selected by this\nGateway. This field is ignored for other values of \"From\".";
@@ -5009,11 +5316,11 @@ let
       options = {
         "annotations" = mkOption {
           description = "Annotations that SHOULD be applied to any resources created in response to this Gateway.\n\nFor implementations creating other Kubernetes objects, this should be the `metadata.annotations` field on resources.\nFor other implementations, this refers to any relevant (implementation specific) \"annotations\" concepts.\n\nAn implementation may chose to add additional implementation-specific annotations as they see fit.\n\nSupport: Extended";
-          type = types.nullOr (types.attrsOf types.str);
+          type = types.nullOr (types.attrsOf (types.withMaxLength 4096 (types.withMinLength 0 types.str)));
         };
         "labels" = mkOption {
           description = "Labels that SHOULD be applied to any resources created in response to this Gateway.\n\nFor implementations creating other Kubernetes objects, this should be the `metadata.labels` field on resources.\nFor other implementations, this refers to any relevant (implementation specific) \"labels\" concepts.\n\nAn implementation may chose to add additional implementation-specific labels as they see fit.\n\nIf an implementation maps these labels to Pods, or any other resource that would need to be recreated when labels\nchange, it SHOULD clearly warn about this behavior in documentation.\n\nSupport: Extended";
-          type = types.nullOr (types.attrsOf types.str);
+          type = types.nullOr (types.attrsOf (types.withMaxLength 63 (types.withMinLength 0 types.str)));
         };
         "parametersRef" = mkOption {
           description = "ParametersRef is a reference to a resource that contains the configuration\nparameters corresponding to the Gateway. This is optional if the\ncontroller does not require any additional configuration.\n\nThis follows the same semantics as GatewayClass's `parametersRef`, but on a per-Gateway basis\n\nThe Gateway's GatewayClass may provide its own `parametersRef`. When both are specified,\nthe merging behavior is implementation specific.\nIt is generally recommended that GatewayClass provides defaults that can be overridden by a Gateway.\n\nIf the referent cannot be found, refers to an unsupported kind, or when\nthe data within that resource is malformed, the Gateway SHOULD be\nrejected with the \"Accepted\" status condition set to \"False\" and an\n\"InvalidParameters\" reason.\n\nSupport: Implementation-specific";
@@ -5035,15 +5342,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -5061,19 +5368,19 @@ let
         };
         "hostname" = mkOption {
           description = "Hostname specifies the virtual hostname to match for protocol types that\ndefine this concept. When unspecified, all hostnames are matched. This\nfield is ignored for protocols that don't require hostname based\nmatching.\n\nImplementations MUST apply Hostname matching appropriately for each of\nthe following protocols:\n\n* TLS: The Listener Hostname MUST match the SNI.\n* HTTP: The Listener Hostname MUST match the Host header of the request.\n* HTTPS: The Listener Hostname SHOULD match both the SNI and Host header.\n  Note that this does not require the SNI and Host header to be the same.\n  The semantics of this are described in more detail below.\n\nTo ensure security, Section 11.1 of RFC-6066 emphasizes that server\nimplementations that rely on SNI hostname matching MUST also verify\nhostnames within the application protocol.\n\nSection 9.1.2 of RFC-7540 provides a mechanism for servers to reject the\nreuse of a connection by responding with the HTTP 421 Misdirected Request\nstatus code. This indicates that the origin server has rejected the\nrequest because it appears to have been misdirected.\n\nTo detect misdirected requests, Gateways SHOULD match the authority of\nthe requests with all the SNI hostname(s) configured across all the\nGateway Listeners on the same port and protocol:\n\n* If another Listener has an exact match or more specific wildcard entry,\n  the Gateway SHOULD return a 421.\n* If the current Listener (selected by SNI matching during ClientHello)\n  does not match the Host:\n    * If another Listener does match the Host, the Gateway SHOULD return a\n      421.\n    * If no other Listener matches the Host, the Gateway MUST return a\n      404.\n\nFor HTTPRoute and TLSRoute resources, there is an interaction with the\n`spec.hostnames` array. When both listener and route specify hostnames,\nthere MUST be an intersection between the values for a Route to be\naccepted. For more information, refer to the Route specific Hostnames\ndocumentation.\n\nHostnames that are prefixed with a wildcard label (`*.`) are interpreted\nas a suffix match. That means that a match for `*.example.com` would match\nboth `test.example.com`, and `foo.test.example.com`, but not `example.com`.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the Listener. This name MUST be unique within a\nGateway.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "port" = mkOption {
           description = "Port is the network port. Multiple listeners may use the\nsame port, subject to the Listener compatibility rules.\n\nSupport: Core";
-          type = types.int;
+          type = types.withMaximum 65535 (types.withMinimum 1 types.int);
         };
         "protocol" = mkOption {
           description = "Protocol specifies the network protocol this listener expects to receive.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 255 (types.withMinLength 1 types.str);
         };
         "tls" = mkOption {
           description = "TLS is the TLS configuration for the Listener. This field is required if\nthe Protocol field is \"HTTPS\" or \"TLS\". It is invalid to set this field\nif the Protocol field is \"HTTP\", \"TCP\", or \"UDP\".\n\nThe association of SNIs to Certificate defined in ListenerTLSConfig is\ndefined based on the Hostname field for this listener.\n\nThe GatewayClass MUST use the longest matching SNI out of all\navailable certificates for any TLS handshake.\n\nSupport: Core";
@@ -5118,11 +5425,11 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the Route.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the kind of the Route.";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
       };
 
@@ -5136,7 +5443,13 @@ let
       options = {
         "from" = mkOption {
           description = "From indicates where Routes will be selected for this Gateway. Possible\nvalues are:\n\n* All: Routes in all namespaces may be used by this Gateway.\n* Selector: Routes in namespaces selected by the selector may be used by\n  this Gateway.\n* Same: Only Routes in the same namespace may be used by this Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "Selector"
+              "Same"
+            ]
+          );
         };
         "selector" = mkOption {
           description = "Selector must be specified when From is set to \"Selector\". In that case,\nonly Routes in Namespaces matching this Selector will be selected by this\nGateway. This field is ignored for other values of \"From\".\n\nSupport: Core";
@@ -5213,11 +5526,16 @@ let
         };
         "mode" = mkOption {
           description = "Mode defines the TLS behavior for the TLS session initiated by the client.\nThere are two possible modes:\n\n- Terminate: The TLS session between the downstream client and the\n  Gateway is terminated at the Gateway. This mode requires certificates\n  to be specified in some way, such as populating the certificateRefs\n  field.\n- Passthrough: The TLS session is NOT terminated by the Gateway. This\n  implies that the Gateway can't decipher the TLS stream except for\n  the ClientHello message of the TLS protocol. The certificateRefs field\n  is ignored in this mode.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Terminate"
+              "Passthrough"
+            ]
+          );
         };
         "options" = mkOption {
           description = "Options are a list of key/value pairs to enable extended TLS\nconfiguration for each implementation. For example, configuring the\nminimum TLS version or supported cipher suites.\n\nA set of common keys MAY be defined by the API in the future. To avoid\nany ambiguity, implementation-specific definitions MUST use\ndomain-prefixed names, such as `example.com/my-custom-option`.\nUn-prefixed names are reserved for key names defined by Gateway API.\n\nSupport: Implementation-specific";
-          type = types.nullOr (types.attrsOf types.str);
+          type = types.nullOr (types.attrsOf (types.withMaxLength 4096 (types.withMinLength 0 types.str)));
         };
       };
 
@@ -5233,19 +5551,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"Secret\".";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referenced object. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
       };
 
@@ -5296,19 +5614,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"Secret\".";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referenced object. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
       };
 
@@ -5369,7 +5687,12 @@ let
         };
         "mode" = mkOption {
           description = "FrontendValidationMode defines the mode for validating the client certificate.\nThere are two possible modes:\n\n- AllowValidOnly: In this mode, the gateway will accept connections only if\n  the client presents a valid certificate. This certificate must successfully\n  pass validation against the CA certificates specified in `CACertificateRefs`.\n- AllowInsecureFallback: In this mode, the gateway will accept connections\n  even if the client certificate is not presented or fails verification.\n\n  This approach delegates client authorization to the backend and introduce\n  a significant security risk. It should be used in testing environments or\n  on a temporary basis in non-testing environments.\n\nDefaults to AllowValidOnly.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "AllowValidOnly"
+              "AllowInsecureFallback"
+            ]
+          );
         };
       };
 
@@ -5383,19 +5706,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen set to the empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"ConfigMap\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referenced object. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
       };
 
@@ -5409,7 +5732,7 @@ let
       options = {
         "port" = mkOption {
           description = "The Port indicates the Port Number to which the TLS configuration will be\napplied. This configuration will be applied to all Listeners handling HTTPS\ntraffic that match this port.\n\nSupport: Core";
-          type = types.int;
+          type = types.withMaximum 65535 (types.withMinimum 1 types.int);
         };
         "tls" = mkOption {
           description = "TLS store the configuration that will be applied to all Listeners handling\nHTTPS traffic and matching given port.\n\nSupport: Core";
@@ -5450,7 +5773,12 @@ let
         };
         "mode" = mkOption {
           description = "FrontendValidationMode defines the mode for validating the client certificate.\nThere are two possible modes:\n\n- AllowValidOnly: In this mode, the gateway will accept connections only if\n  the client presents a valid certificate. This certificate must successfully\n  pass validation against the CA certificates specified in `CACertificateRefs`.\n- AllowInsecureFallback: In this mode, the gateway will accept connections\n  even if the client certificate is not presented or fails verification.\n\n  This approach delegates client authorization to the backend and introduce\n  a significant security risk. It should be used in testing environments or\n  on a temporary basis in non-testing environments.\n\nDefaults to AllowValidOnly.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "AllowValidOnly"
+              "AllowInsecureFallback"
+            ]
+          );
         };
       };
 
@@ -5464,19 +5792,19 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen set to the empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"ConfigMap\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referenced object. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
       };
 
@@ -5527,11 +5855,11 @@ let
       options = {
         "type" = mkOption {
           description = "Type of the address.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "value" = mkOption {
           description = "Value of the address. The validity of the values will depend\non the type and support by the controller.\n\nExamples: `1.2.3.4`, `128::1`, `my-ip-address`.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -5549,23 +5877,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -5589,7 +5921,7 @@ let
         };
         "name" = mkOption {
           description = "Name is the name of the Listener that this status corresponds to.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "supportedKinds" = mkOption {
           description = "SupportedKinds is the list indicating the Kinds supported by this\nlistener. This MUST represent the kinds supported by an implementation for\nthat Listener configuration.\n\nIf kinds are specified in Spec that are not supported, they MUST NOT\nappear in this list and an implementation MUST set the \"ResolvedRefs\"\ncondition to \"False\" with the \"InvalidRouteKinds\" reason. If both valid\nand invalid Route kinds are specified, the implementation MUST\nreference the valid Route kinds that have been specified.";
@@ -5613,23 +5945,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -5643,11 +5979,11 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the Route.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the kind of the Route.";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
       };
 
@@ -5694,7 +6030,7 @@ let
       options = {
         "hostnames" = mkOption {
           description = "Hostnames defines a set of hostnames that should match against the HTTP Host\nheader to select a HTTPRoute used to process the request. Implementations\nMUST ignore any port value specified in the HTTP Host header while\nperforming a match and (absent of any applicable header modification\nconfiguration) MUST forward this header unmodified to the backend.\n\nValid values for Hostnames are determined by RFC 1123 definition of a\nhostname with 2 notable exceptions:\n\n1. IPs are not allowed.\n2. A hostname may be prefixed with a wildcard label (`*.`). The wildcard\n   label must appear by itself as the first label.\n\nIf a hostname is specified by both the Listener and HTTPRoute, there\nmust be at least one intersecting hostname for the HTTPRoute to be\nattached to the Listener. For example:\n\n* A Listener with `test.example.com` as the hostname matches HTTPRoutes\n  that have either not specified any hostnames, or have specified at\n  least one of `test.example.com` or `*.example.com`.\n* A Listener with `*.example.com` as the hostname matches HTTPRoutes\n  that have either not specified any hostnames or have specified at least\n  one hostname that matches the Listener hostname. For example,\n  `*.example.com`, `test.example.com`, and `foo.test.example.com` would\n  all match. On the other hand, `example.com` and `test.example.net` would\n  not match.\n\nHostnames that are prefixed with a wildcard label (`*.`) are interpreted\nas a suffix match. That means that a match for `*.example.com` would match\nboth `test.example.com`, and `foo.test.example.com`, but not `example.com`.\n\nIf both the Listener and HTTPRoute have specified hostnames, any\nHTTPRoute hostnames that do not match the Listener hostname MUST be\nignored. For example, if a Listener specified `*.example.com`, and the\nHTTPRoute specified `test.example.com` and `test.example.net`,\n`test.example.net` must not be considered for a match.\n\nIf both the Listener and HTTPRoute have specified hostnames, and none\nmatch with the criteria above, then the HTTPRoute is not accepted. The\nimplementation must raise an 'Accepted' Condition with a status of\n`False` in the corresponding RouteParentStatus.\n\nIn the event that multiple HTTPRoutes specify intersecting hostnames (e.g.\noverlapping wildcard matching and exact matching hostnames), precedence must\nbe given to rules from the HTTPRoute with the largest number of:\n\n* Characters in a matching non-wildcard hostname.\n* Characters in a matching hostname.\n\nIf ties exist across multiple Routes, the matching precedence rules for\nHTTPRouteMatches takes over.\n\nSupport: Core";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 253 (types.withMinLength 1 types.str)));
         };
         "parentRefs" = mkOption {
           description = "ParentRefs references the resources (usually Gateways) that a Route wants\nto be attached to. Note that the referenced parent resource needs to\nallow this for the attachment to be complete. For Gateways, that means\nthe Gateway needs to allow attachment from Routes of this kind and\nnamespace. For Services, that means the Service must either be in the same\nnamespace for a \"producer\" route, or the mesh implementation must support\nand allow \"consumer\" routes for the referenced Service. ReferenceGrant is\nnot applicable for governing ParentRefs to Services - it is not possible to\ncreate a \"producer\" route for a Service in a different namespace from the\nRoute.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nThis API may be extended in the future to support additional kinds of parent\nresources.\n\nParentRefs must be _distinct_. This means either that:\n\n* They select different objects.  If this is the case, then parentRef\n  entries are distinct. In terms of fields, this means that the\n  multi-part key defined by `group`, `kind`, `namespace`, and `name` must\n  be unique across all parentRef entries in the Route.\n* They do not select different objects, but for each optional field used,\n  each ParentRef that selects the same object must set the same set of\n  optional fields to different values. If one ParentRef sets a\n  combination of optional fields, all must set the same combination.\n\nSome examples:\n\n* If one ParentRef sets `sectionName`, all ParentRefs referencing the\n  same object must also set `sectionName`.\n* If one ParentRef sets `port`, all ParentRefs referencing the same\n  object must also set `port`.\n* If one ParentRef sets `sectionName` and `port`, all ParentRefs\n  referencing the same object must also set `sectionName` and `port`.\n\nIt is possible to separately reference multiple distinct objects that may\nbe collapsed by an implementation. For example, some implementations may\nchoose to merge compatible Gateway Listeners together. If that is the\ncase, the list of routes attached to those resources should also be\nmerged.\n\nNote that for ParentRefs that cross namespace boundaries, there are specific\nrules. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example,\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable other kinds of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.";
@@ -5714,7 +6050,12 @@ let
         };
         "useDefaultGateways" = mkOption {
           description = "UseDefaultGateways indicates the default Gateway scope to use for this\nRoute. If unset (the default) or set to None, the Route will not be\nattached to any default Gateway; if set, it will be attached to any\ndefault Gateway supporting the named scope, subject to the usual rules\nabout which Routes a Gateway is allowed to claim.\n\nThink carefully before using this functionality! The set of default\nGateways supporting the requested scope can change over time without\nany notice to the Route author, and in many situations it will not be\nappropriate to request a default Gateway for a given Route -- for\nexample, a Route with specific security requirements should almost\ncertainly not use a default Gateway.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "All"
+              "None"
+            ]
+          );
         };
       };
 
@@ -5731,27 +6072,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -5790,7 +6131,7 @@ let
         };
         "name" = mkOption {
           description = "Name is the name of the route rule. This name MUST be unique within a Route if it is set.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "retry" = mkOption {
           description = "Retry defines the configuration for when to retry an HTTP request.\n\nSupport: Extended";
@@ -5830,27 +6171,27 @@ let
         };
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "weight" = mkOption {
           description = "Weight specifies the proportion of requests forwarded to the referenced\nbackend. This is computed as weight/(sum of all weights in this\nBackendRefs list). For non-zero values, there may be some epsilon from\nthe exact proportion defined here depending on the precision an\nimplementation supports. Weight is not a percentage and the sum of\nweights does not need to equal 100.\n\nIf only one backend is specified and it has a weight greater than 0, 100%\nof the traffic is forwarded to that backend. If weight is set to 0, no\ntraffic should be forwarded for this entry. If unspecified, weight\ndefaults to 1.\n\nSupport for this field varies based on the context where used.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 1000000 (types.withMinimum 0 types.int));
         };
       };
 
@@ -5911,7 +6252,16 @@ let
         };
         "type" = mkOption {
           description = "Type identifies the type of filter to apply. As with other API fields,\ntypes are classified into three conformance levels:\n\n- Core: Filter types and their corresponding configuration defined by\n  \"Support: Core\" in this package, e.g. \"RequestHeaderModifier\". All\n  implementations must support core filters.\n\n- Extended: Filter types and their corresponding configuration defined by\n  \"Support: Extended\" in this package, e.g. \"RequestMirror\". Implementers\n  are encouraged to support extended filters.\n\n- Implementation-specific: Filters that are defined and supported by\n  specific vendors.\n  In the future, filters showing convergence in behavior across multiple\n  implementations will be considered for inclusion in extended or core\n  conformance levels. Filter-specific configuration for such filters\n  is specified using the ExtensionRef field. `Type` should be set to\n  \"ExtensionRef\" for custom filters.\n\nImplementers are encouraged to define custom implementation types to\nextend the core API with implementation-specific behavior.\n\nIf a reference to a custom filter type cannot be resolved, the filter\nMUST NOT be skipped. Instead, requests that would have been processed by\nthat filter MUST receive a HTTP error response.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "RequestHeaderModifier"
+            "ResponseHeaderModifier"
+            "RequestMirror"
+            "RequestRedirect"
+            "URLRewrite"
+            "ExtensionRef"
+            "CORS"
+            "ExternalAuth"
+          ];
         };
         "urlRewrite" = mkOption {
           description = "URLRewrite defines a schema for a filter that modifies a request during forwarding.\n\nSupport: Extended";
@@ -5942,23 +6292,38 @@ let
         };
         "allowHeaders" = mkOption {
           description = "AllowHeaders indicates which HTTP request headers are supported for\naccessing the requested resource.\n\nHeader names are not case-sensitive.\n\nMultiple header names in the value of the `Access-Control-Allow-Headers`\nresponse header are separated by a comma (\",\").\n\nWhen the `AllowHeaders` field is configured with one or more headers, the\ngateway must return the `Access-Control-Allow-Headers` response header\nwhich value is present in the `AllowHeaders` field.\n\nIf any header name in the `Access-Control-Request-Headers` request header\nis not included in the list of header names specified by the response\nheader `Access-Control-Allow-Headers`, it will present an error on the\nclient side.\n\nIf any header name in the `Access-Control-Allow-Headers` response header\ndoes not recognize by the client, it will also occur an error on the\nclient side.\n\nA wildcard indicates that the requests with all HTTP headers are allowed.\nIf config contains the wildcard \"*\" in allowHeaders and the request is\nnot credentialed, the `Access-Control-Allow-Headers` response header\ncan either use the `*` wildcard or the value of\nAccess-Control-Request-Headers from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Headers` response header. When\nalso the `AllowCredentials` field is true and `AllowHeaders` field\nis specified with the `*` wildcard, the gateway must specify one or more\nHTTP headers in the value of the `Access-Control-Allow-Headers` response\nheader. The value of the header `Access-Control-Allow-Headers` is same as\nthe `Access-Control-Request-Headers` header provided by the client. If\nthe header `Access-Control-Request-Headers` is not included in the\nrequest, the gateway will omit the `Access-Control-Allow-Headers`\nresponse header, instead of specifying the `*` wildcard.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 256 (types.withMinLength 1 types.str)));
         };
         "allowMethods" = mkOption {
           description = "AllowMethods indicates which HTTP methods are supported for accessing the\nrequested resource.\n\nValid values are any method defined by RFC9110, along with the special\nvalue `*`, which represents all HTTP methods are allowed.\n\nMethod names are case-sensitive, so these values are also case-sensitive.\n(See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)\n\nMultiple method names in the value of the `Access-Control-Allow-Methods`\nresponse header are separated by a comma (\",\").\n\nA CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.\n(See https://fetch.spec.whatwg.org/#cors-safelisted-method) The\nCORS-safelisted methods are always allowed, regardless of whether they\nare specified in the `AllowMethods` field.\n\nWhen the `AllowMethods` field is configured with one or more methods, the\ngateway must return the `Access-Control-Allow-Methods` response header\nwhich value is present in the `AllowMethods` field.\n\nIf the HTTP method of the `Access-Control-Request-Method` request header\nis not included in the list of methods specified by the response header\n`Access-Control-Allow-Methods`, it will present an error on the client\nside.\n\nIf config contains the wildcard \"*\" in allowMethods and the request is\nnot credentialed, the `Access-Control-Allow-Methods` response header\ncan either use the `*` wildcard or the value of\nAccess-Control-Request-Method from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Methods` response header. When\nalso the `AllowCredentials` field is true and `AllowMethods` field\nspecified with the `*` wildcard, the gateway must specify one HTTP method\nin the value of the Access-Control-Allow-Methods response header. The\nvalue of the header `Access-Control-Allow-Methods` is same as the\n`Access-Control-Request-Method` header provided by the client. If the\nheader `Access-Control-Request-Method` is not included in the request,\nthe gateway will omit the `Access-Control-Allow-Methods` response header,\ninstead of specifying the `*` wildcard.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (
+            types.listOf (
+              types.enum [
+                "GET"
+                "HEAD"
+                "POST"
+                "PUT"
+                "DELETE"
+                "CONNECT"
+                "OPTIONS"
+                "TRACE"
+                "PATCH"
+                "*"
+              ]
+            )
+          );
         };
         "allowOrigins" = mkOption {
           description = "AllowOrigins indicates whether the response can be shared with requested\nresource from the given `Origin`.\n\nThe `Origin` consists of a scheme and a host, with an optional port, and\ntakes the form `<scheme>://<host>(:<port>)`.\n\nValid values for scheme are: `http` and `https`.\n\nValid values for port are any integer between 1 and 65535 (the list of\navailable TCP/UDP ports). Note that, if not included, port `80` is\nassumed for `http` scheme origins, and port `443` is assumed for `https`\norigins. This may affect origin matching.\n\nThe host part of the origin may contain the wildcard character `*`. These\nwildcard characters behave as follows:\n\n* `*` is a greedy match to the _left_, including any number of\n  DNS labels to the left of its position. This also means that\n  `*` will include any number of period `.` characters to the\n  left of its position.\n* A wildcard by itself matches all hosts.\n\nAn origin value that includes _only_ the `*` character indicates requests\nfrom all `Origin`s are allowed.\n\nWhen the `AllowOrigins` field is configured with multiple origins, it\nmeans the server supports clients from multiple origins. If the request\n`Origin` matches the configured allowed origins, the gateway must return\nthe given `Origin` and sets value of the header\n`Access-Control-Allow-Origin` same as the `Origin` header provided by the\nclient.\n\nThe status code of a successful response to a \"preflight\" request is\nalways an OK status (i.e., 204 or 200).\n\nIf the request `Origin` does not match the configured allowed origins,\nthe gateway returns 204/200 response but doesn't set the relevant\ncross-origin response headers. Alternatively, the gateway responds with\n403 status to the \"preflight\" request is denied, coupled with omitting\nthe CORS headers. The cross-origin request fails on the client side.\nTherefore, the client doesn't attempt the actual cross-origin request.\n\nConversely, if the request `Origin` matches one of the configured\nallowed origins, the gateway sets the response header\n`Access-Control-Allow-Origin` to the same value as the `Origin`\nheader provided by the client.\n\nWhen config has the wildcard (\"*\") in allowOrigins, and the request\nis not credentialed (e.g., it is a preflight request), the\n`Access-Control-Allow-Origin` response header either contains the\nwildcard as well or the Origin from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Origin` response header. When\nalso the `AllowCredentials` field is true and `AllowOrigins` field\nspecified with the `*` wildcard, the gateway must return a single origin\nin the value of the `Access-Control-Allow-Origin` response header,\ninstead of specifying the `*` wildcard. The value of the header\n`Access-Control-Allow-Origin` is same as the `Origin` header provided by\nthe client.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 253 (types.withMinLength 1 types.str)));
         };
         "exposeHeaders" = mkOption {
           description = "ExposeHeaders indicates which HTTP response headers can be exposed\nto client-side scripts in response to a cross-origin request.\n\nA CORS-safelisted response header is an HTTP header in a CORS response\nthat it is considered safe to expose to the client scripts.\nThe CORS-safelisted response headers include the following headers:\n`Cache-Control`\n`Content-Language`\n`Content-Length`\n`Content-Type`\n`Expires`\n`Last-Modified`\n`Pragma`\n(See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)\nThe CORS-safelisted response headers are exposed to client by default.\n\nWhen an HTTP header name is specified using the `ExposeHeaders` field,\nthis additional header will be exposed as part of the response to the\nclient.\n\nHeader names are not case-sensitive.\n\nMultiple header names in the value of the `Access-Control-Expose-Headers`\nresponse header are separated by a comma (\",\").\n\nA wildcard indicates that the responses with all HTTP headers are exposed\nto clients. The `Access-Control-Expose-Headers` response header can only\nuse `*` wildcard as value when the request is not credentialed.\n\nWhen the `exposeHeaders` config field contains the \"*\" wildcard and\nthe request is credentialed, the gateway cannot use the `*` wildcard in\nthe `Access-Control-Expose-Headers` response header.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 256 (types.withMinLength 1 types.str)));
         };
         "maxAge" = mkOption {
           description = "MaxAge indicates the duration (in seconds) for the client to cache the\nresults of a \"preflight\" request.\n\nThe information provided by the `Access-Control-Allow-Methods` and\n`Access-Control-Allow-Headers` response headers can be cached by the\nclient until the time specified by `Access-Control-Max-Age` elapses.\n\nThe default value of `Access-Control-Max-Age` response header is 5\n(seconds).\n\nWhen the `MaxAge` field is unspecified, the gateway sets the response\nheader \"Access-Control-Max-Age: 5\" by default.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 1 types.int);
         };
       };
 
@@ -5977,15 +6342,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"HTTPRoute\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -6019,7 +6384,10 @@ let
         };
         "protocol" = mkOption {
           description = "ExternalAuthProtocol describes which protocol to use when communicating with an\next_authz authorization server.\n\nWhen this is set to GRPC, each backend must use the Envoy ext_authz protocol\non the port specified in `backendRefs`. Requests and responses are defined\nin the protobufs explained at:\nhttps://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto\n\nWhen this is set to HTTP, each backend must respond with a `200` status\ncode in on a successful authorization. Any other code is considered\nan authorization failure.\n\nFeature Names:\nGRPC Support - HTTPRouteExternalAuthGRPC\nHTTP Support - HTTPRouteExternalAuthHTTP";
-          type = types.str;
+          type = types.enum [
+            "HTTP"
+            "GRPC"
+          ];
         };
       };
 
@@ -6035,23 +6403,23 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
@@ -6104,7 +6472,7 @@ let
         };
         "path" = mkOption {
           description = "Path sets the prefix that paths from the client request will have added\nwhen forwarded to the authorization server.\n\nWhen empty or unspecified, no prefix is added.\n\nValid values are the same as the \"value\" regex for path values in the `match`\nstanza, and the validation regex will screen out invalid paths in the same way.\nEven with the validation, implementations MUST sanitize this input before using it\ndirectly.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
       };
 
@@ -6156,11 +6524,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -6172,11 +6540,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -6198,7 +6566,7 @@ let
         };
         "percent" = mkOption {
           description = "Percent represents the percentage of requests that should be\nmirrored to BackendRef. Its minimum value is 0 (indicating 0% of\nrequests) and its maximum value is 100 (indicating 100% of requests).\n\nOnly one of Fraction or Percent may be specified. If neither field\nis specified, 100% of requests will be mirrored.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 100 (types.withMinimum 0 types.int));
         };
       };
 
@@ -6213,23 +6581,23 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
@@ -6246,11 +6614,11 @@ let
       options = {
         "denominator" = mkOption {
           description = "";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 1 types.int);
         };
         "numerator" = mkOption {
           description = "";
-          type = types.int;
+          type = types.withMinimum 0 types.int;
         };
       };
 
@@ -6264,7 +6632,7 @@ let
       options = {
         "hostname" = mkOption {
           description = "Hostname is the hostname to be used in the value of the `Location`\nheader in the response.\nWhen empty, the hostname in the `Host` header of the request is used.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "path" = mkOption {
           description = "Path defines parameters used to modify the path of the incoming request.\nThe modified path is then used to construct the `Location` header. When\nempty, the request path is used as-is.\n\nSupport: Extended";
@@ -6274,15 +6642,28 @@ let
         };
         "port" = mkOption {
           description = "Port is the port to be used in the value of the `Location`\nheader in the response.\n\nIf no port is specified, the redirect port MUST be derived using the\nfollowing rules:\n\n* If redirect scheme is not-empty, the redirect port MUST be the well-known\n  port associated with the redirect scheme. Specifically \"http\" to port 80\n  and \"https\" to port 443. If the redirect scheme does not have a\n  well-known port, the listener port of the Gateway SHOULD be used.\n* If redirect scheme is empty, the redirect port MUST be the Gateway\n  Listener port.\n\nImplementations SHOULD NOT add the port number in the 'Location'\nheader in the following cases:\n\n* A Location header that will use HTTP (whether that is determined via\n  the Listener protocol or the Scheme field) _and_ use port 80.\n* A Location header that will use HTTPS (whether that is determined via\n  the Listener protocol or the Scheme field) _and_ use port 443.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "scheme" = mkOption {
           description = "Scheme is the scheme to be used in the value of the `Location` header in\nthe response. When empty, the scheme of the request is used.\n\nScheme redirects can affect the port of the redirect, for more information,\nrefer to the documentation for the port field of this filter.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "http"
+              "https"
+            ]
+          );
         };
         "statusCode" = mkOption {
           description = "StatusCode is the HTTP status code to be used in response.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.\n\nSupport: Core";
-          type = types.nullOr types.int;
+          type = types.nullOr (
+            types.enum [
+              301
+              302
+              303
+              307
+              308
+            ]
+          );
         };
       };
 
@@ -6300,15 +6681,18 @@ let
       options = {
         "replaceFullPath" = mkOption {
           description = "ReplaceFullPath specifies the value with which to replace the full path\nof a request during a rewrite or redirect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "replacePrefixMatch" = mkOption {
           description = "ReplacePrefixMatch specifies the value with which to replace the prefix\nmatch of a request during a rewrite or redirect. For example, a request\nto \"/foo/bar\" with a prefix match of \"/foo\" and a ReplacePrefixMatch\nof \"/xyz\" would be modified to \"/xyz/bar\".\n\nNote that this matches the behavior of the PathPrefix match type. This\nmatches full path elements. A path element refers to the list of labels\nin the path split by the `/` separator. When specified, a trailing `/` is\nignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all\nmatch the prefix `/abc`, but the path `/abcd` would not.\n\nReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.\nUsing any other HTTPRouteMatch type on the same HTTPRouteRule will result in\nthe implementation setting the Accepted Condition for the Route to `status: False`.\n\nRequest Path | Prefix Match | Replace Prefix | Modified Path";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of path modifier. Additional types may be\nadded in a future release of the API.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "ReplaceFullPath"
+            "ReplacePrefixMatch"
+          ];
         };
       };
 
@@ -6360,11 +6744,11 @@ let
         options = {
           "name" = mkOption {
             description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-            type = types.str;
+            type = types.withMaxLength 256 (types.withMinLength 1 types.str);
           };
           "value" = mkOption {
             description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-            type = types.str;
+            type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
           };
         };
 
@@ -6377,11 +6761,11 @@ let
         options = {
           "name" = mkOption {
             description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-            type = types.str;
+            type = types.withMaxLength 256 (types.withMinLength 1 types.str);
           };
           "value" = mkOption {
             description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-            type = types.str;
+            type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
           };
         };
 
@@ -6393,7 +6777,7 @@ let
       options = {
         "hostname" = mkOption {
           description = "Hostname is the value to be used to replace the Host header value during\nforwarding.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "path" = mkOption {
           description = "Path defines a path rewrite.\n\nSupport: Extended";
@@ -6414,15 +6798,18 @@ let
       options = {
         "replaceFullPath" = mkOption {
           description = "ReplaceFullPath specifies the value with which to replace the full path\nof a request during a rewrite or redirect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "replacePrefixMatch" = mkOption {
           description = "ReplacePrefixMatch specifies the value with which to replace the prefix\nmatch of a request during a rewrite or redirect. For example, a request\nto \"/foo/bar\" with a prefix match of \"/foo\" and a ReplacePrefixMatch\nof \"/xyz\" would be modified to \"/xyz/bar\".\n\nNote that this matches the behavior of the PathPrefix match type. This\nmatches full path elements. A path element refers to the list of labels\nin the path split by the `/` separator. When specified, a trailing `/` is\nignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all\nmatch the prefix `/abc`, but the path `/abcd` would not.\n\nReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.\nUsing any other HTTPRouteMatch type on the same HTTPRouteRule will result in\nthe implementation setting the Accepted Condition for the Route to `status: False`.\n\nRequest Path | Prefix Match | Replace Prefix | Modified Path";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of path modifier. Additional types may be\nadded in a future release of the API.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "ReplaceFullPath"
+            "ReplacePrefixMatch"
+          ];
         };
       };
 
@@ -6477,7 +6864,16 @@ let
         };
         "type" = mkOption {
           description = "Type identifies the type of filter to apply. As with other API fields,\ntypes are classified into three conformance levels:\n\n- Core: Filter types and their corresponding configuration defined by\n  \"Support: Core\" in this package, e.g. \"RequestHeaderModifier\". All\n  implementations must support core filters.\n\n- Extended: Filter types and their corresponding configuration defined by\n  \"Support: Extended\" in this package, e.g. \"RequestMirror\". Implementers\n  are encouraged to support extended filters.\n\n- Implementation-specific: Filters that are defined and supported by\n  specific vendors.\n  In the future, filters showing convergence in behavior across multiple\n  implementations will be considered for inclusion in extended or core\n  conformance levels. Filter-specific configuration for such filters\n  is specified using the ExtensionRef field. `Type` should be set to\n  \"ExtensionRef\" for custom filters.\n\nImplementers are encouraged to define custom implementation types to\nextend the core API with implementation-specific behavior.\n\nIf a reference to a custom filter type cannot be resolved, the filter\nMUST NOT be skipped. Instead, requests that would have been processed by\nthat filter MUST receive a HTTP error response.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "RequestHeaderModifier"
+            "ResponseHeaderModifier"
+            "RequestMirror"
+            "RequestRedirect"
+            "URLRewrite"
+            "ExtensionRef"
+            "CORS"
+            "ExternalAuth"
+          ];
         };
         "urlRewrite" = mkOption {
           description = "URLRewrite defines a schema for a filter that modifies a request during forwarding.\n\nSupport: Extended";
@@ -6508,23 +6904,38 @@ let
         };
         "allowHeaders" = mkOption {
           description = "AllowHeaders indicates which HTTP request headers are supported for\naccessing the requested resource.\n\nHeader names are not case-sensitive.\n\nMultiple header names in the value of the `Access-Control-Allow-Headers`\nresponse header are separated by a comma (\",\").\n\nWhen the `AllowHeaders` field is configured with one or more headers, the\ngateway must return the `Access-Control-Allow-Headers` response header\nwhich value is present in the `AllowHeaders` field.\n\nIf any header name in the `Access-Control-Request-Headers` request header\nis not included in the list of header names specified by the response\nheader `Access-Control-Allow-Headers`, it will present an error on the\nclient side.\n\nIf any header name in the `Access-Control-Allow-Headers` response header\ndoes not recognize by the client, it will also occur an error on the\nclient side.\n\nA wildcard indicates that the requests with all HTTP headers are allowed.\nIf config contains the wildcard \"*\" in allowHeaders and the request is\nnot credentialed, the `Access-Control-Allow-Headers` response header\ncan either use the `*` wildcard or the value of\nAccess-Control-Request-Headers from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Headers` response header. When\nalso the `AllowCredentials` field is true and `AllowHeaders` field\nis specified with the `*` wildcard, the gateway must specify one or more\nHTTP headers in the value of the `Access-Control-Allow-Headers` response\nheader. The value of the header `Access-Control-Allow-Headers` is same as\nthe `Access-Control-Request-Headers` header provided by the client. If\nthe header `Access-Control-Request-Headers` is not included in the\nrequest, the gateway will omit the `Access-Control-Allow-Headers`\nresponse header, instead of specifying the `*` wildcard.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 256 (types.withMinLength 1 types.str)));
         };
         "allowMethods" = mkOption {
           description = "AllowMethods indicates which HTTP methods are supported for accessing the\nrequested resource.\n\nValid values are any method defined by RFC9110, along with the special\nvalue `*`, which represents all HTTP methods are allowed.\n\nMethod names are case-sensitive, so these values are also case-sensitive.\n(See https://www.rfc-editor.org/rfc/rfc2616#section-5.1.1)\n\nMultiple method names in the value of the `Access-Control-Allow-Methods`\nresponse header are separated by a comma (\",\").\n\nA CORS-safelisted method is a method that is `GET`, `HEAD`, or `POST`.\n(See https://fetch.spec.whatwg.org/#cors-safelisted-method) The\nCORS-safelisted methods are always allowed, regardless of whether they\nare specified in the `AllowMethods` field.\n\nWhen the `AllowMethods` field is configured with one or more methods, the\ngateway must return the `Access-Control-Allow-Methods` response header\nwhich value is present in the `AllowMethods` field.\n\nIf the HTTP method of the `Access-Control-Request-Method` request header\nis not included in the list of methods specified by the response header\n`Access-Control-Allow-Methods`, it will present an error on the client\nside.\n\nIf config contains the wildcard \"*\" in allowMethods and the request is\nnot credentialed, the `Access-Control-Allow-Methods` response header\ncan either use the `*` wildcard or the value of\nAccess-Control-Request-Method from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Methods` response header. When\nalso the `AllowCredentials` field is true and `AllowMethods` field\nspecified with the `*` wildcard, the gateway must specify one HTTP method\nin the value of the Access-Control-Allow-Methods response header. The\nvalue of the header `Access-Control-Allow-Methods` is same as the\n`Access-Control-Request-Method` header provided by the client. If the\nheader `Access-Control-Request-Method` is not included in the request,\nthe gateway will omit the `Access-Control-Allow-Methods` response header,\ninstead of specifying the `*` wildcard.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (
+            types.listOf (
+              types.enum [
+                "GET"
+                "HEAD"
+                "POST"
+                "PUT"
+                "DELETE"
+                "CONNECT"
+                "OPTIONS"
+                "TRACE"
+                "PATCH"
+                "*"
+              ]
+            )
+          );
         };
         "allowOrigins" = mkOption {
           description = "AllowOrigins indicates whether the response can be shared with requested\nresource from the given `Origin`.\n\nThe `Origin` consists of a scheme and a host, with an optional port, and\ntakes the form `<scheme>://<host>(:<port>)`.\n\nValid values for scheme are: `http` and `https`.\n\nValid values for port are any integer between 1 and 65535 (the list of\navailable TCP/UDP ports). Note that, if not included, port `80` is\nassumed for `http` scheme origins, and port `443` is assumed for `https`\norigins. This may affect origin matching.\n\nThe host part of the origin may contain the wildcard character `*`. These\nwildcard characters behave as follows:\n\n* `*` is a greedy match to the _left_, including any number of\n  DNS labels to the left of its position. This also means that\n  `*` will include any number of period `.` characters to the\n  left of its position.\n* A wildcard by itself matches all hosts.\n\nAn origin value that includes _only_ the `*` character indicates requests\nfrom all `Origin`s are allowed.\n\nWhen the `AllowOrigins` field is configured with multiple origins, it\nmeans the server supports clients from multiple origins. If the request\n`Origin` matches the configured allowed origins, the gateway must return\nthe given `Origin` and sets value of the header\n`Access-Control-Allow-Origin` same as the `Origin` header provided by the\nclient.\n\nThe status code of a successful response to a \"preflight\" request is\nalways an OK status (i.e., 204 or 200).\n\nIf the request `Origin` does not match the configured allowed origins,\nthe gateway returns 204/200 response but doesn't set the relevant\ncross-origin response headers. Alternatively, the gateway responds with\n403 status to the \"preflight\" request is denied, coupled with omitting\nthe CORS headers. The cross-origin request fails on the client side.\nTherefore, the client doesn't attempt the actual cross-origin request.\n\nConversely, if the request `Origin` matches one of the configured\nallowed origins, the gateway sets the response header\n`Access-Control-Allow-Origin` to the same value as the `Origin`\nheader provided by the client.\n\nWhen config has the wildcard (\"*\") in allowOrigins, and the request\nis not credentialed (e.g., it is a preflight request), the\n`Access-Control-Allow-Origin` response header either contains the\nwildcard as well or the Origin from the request.\n\nWhen the request is credentialed, the gateway must not specify the `*`\nwildcard in the `Access-Control-Allow-Origin` response header. When\nalso the `AllowCredentials` field is true and `AllowOrigins` field\nspecified with the `*` wildcard, the gateway must return a single origin\nin the value of the `Access-Control-Allow-Origin` response header,\ninstead of specifying the `*` wildcard. The value of the header\n`Access-Control-Allow-Origin` is same as the `Origin` header provided by\nthe client.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 253 (types.withMinLength 1 types.str)));
         };
         "exposeHeaders" = mkOption {
           description = "ExposeHeaders indicates which HTTP response headers can be exposed\nto client-side scripts in response to a cross-origin request.\n\nA CORS-safelisted response header is an HTTP header in a CORS response\nthat it is considered safe to expose to the client scripts.\nThe CORS-safelisted response headers include the following headers:\n`Cache-Control`\n`Content-Language`\n`Content-Length`\n`Content-Type`\n`Expires`\n`Last-Modified`\n`Pragma`\n(See https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)\nThe CORS-safelisted response headers are exposed to client by default.\n\nWhen an HTTP header name is specified using the `ExposeHeaders` field,\nthis additional header will be exposed as part of the response to the\nclient.\n\nHeader names are not case-sensitive.\n\nMultiple header names in the value of the `Access-Control-Expose-Headers`\nresponse header are separated by a comma (\",\").\n\nA wildcard indicates that the responses with all HTTP headers are exposed\nto clients. The `Access-Control-Expose-Headers` response header can only\nuse `*` wildcard as value when the request is not credentialed.\n\nWhen the `exposeHeaders` config field contains the \"*\" wildcard and\nthe request is credentialed, the gateway cannot use the `*` wildcard in\nthe `Access-Control-Expose-Headers` response header.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.str);
+          type = types.nullOr (types.listOf (types.withMaxLength 256 (types.withMinLength 1 types.str)));
         };
         "maxAge" = mkOption {
           description = "MaxAge indicates the duration (in seconds) for the client to cache the\nresults of a \"preflight\" request.\n\nThe information provided by the `Access-Control-Allow-Methods` and\n`Access-Control-Allow-Headers` response headers can be cached by the\nclient until the time specified by `Access-Control-Max-Age` elapses.\n\nThe default value of `Access-Control-Max-Age` response header is 5\n(seconds).\n\nWhen the `MaxAge` field is unspecified, the gateway sets the response\nheader \"Access-Control-Max-Age: 5\" by default.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 1 types.int);
         };
       };
 
@@ -6543,15 +6954,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent. For example \"HTTPRoute\" or \"Service\".";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
       };
 
@@ -6585,7 +6996,10 @@ let
         };
         "protocol" = mkOption {
           description = "ExternalAuthProtocol describes which protocol to use when communicating with an\next_authz authorization server.\n\nWhen this is set to GRPC, each backend must use the Envoy ext_authz protocol\non the port specified in `backendRefs`. Requests and responses are defined\nin the protobufs explained at:\nhttps://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto\n\nWhen this is set to HTTP, each backend must respond with a `200` status\ncode in on a successful authorization. Any other code is considered\nan authorization failure.\n\nFeature Names:\nGRPC Support - HTTPRouteExternalAuthGRPC\nHTTP Support - HTTPRouteExternalAuthHTTP";
-          type = types.str;
+          type = types.enum [
+            "HTTP"
+            "GRPC"
+          ];
         };
       };
 
@@ -6601,23 +7015,23 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
@@ -6670,7 +7084,7 @@ let
         };
         "path" = mkOption {
           description = "Path sets the prefix that paths from the client request will have added\nwhen forwarded to the authorization server.\n\nWhen empty or unspecified, no prefix is added.\n\nValid values are the same as the \"value\" regex for path values in the `match`\nstanza, and the validation regex will screen out invalid paths in the same way.\nEven with the validation, implementations MUST sanitize this input before using it\ndirectly.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
       };
 
@@ -6722,11 +7136,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -6738,11 +7152,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -6764,7 +7178,7 @@ let
         };
         "percent" = mkOption {
           description = "Percent represents the percentage of requests that should be\nmirrored to BackendRef. Its minimum value is 0 (indicating 0% of\nrequests) and its maximum value is 100 (indicating 100% of requests).\n\nOnly one of Fraction or Percent may be specified. If neither field\nis specified, 100% of requests will be mirrored.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 100 (types.withMinimum 0 types.int));
         };
       };
 
@@ -6779,23 +7193,23 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent. For example, \"gateway.networking.k8s.io\".\nWhen unspecified or empty string, core API group is inferred.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is the Kubernetes resource kind of the referent. For example\n\"Service\".\n\nDefaults to \"Service\" when not specified.\n\nExternalName services can refer to CNAME DNS records that may live\noutside of the cluster and as such are difficult to reason about in\nterms of conformance. They also may not be safe to forward to (see\nCVE-2021-25740 for more information). Implementations SHOULD NOT\nsupport ExternalName Services.\n\nSupport: Core (Services with a type other than ExternalName)\n\nSupport: Implementation-specific (Services with type ExternalName)";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the backend. When unspecified, the local\nnamespace is inferred.\n\nNote that when a namespace different than the local namespace is specified,\na ReferenceGrant object is required in the referent namespace to allow that\nnamespace's owner to accept the reference. See the ReferenceGrant\ndocumentation for details.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port specifies the destination port number to use for this resource.\nPort is required when the referent is a Kubernetes Service. In this\ncase, the port number is the service port number, not the target port.\nFor other resources, destination port might be derived from the referent\nresource or this field.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
@@ -6812,11 +7226,11 @@ let
       options = {
         "denominator" = mkOption {
           description = "";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 1 types.int);
         };
         "numerator" = mkOption {
           description = "";
-          type = types.int;
+          type = types.withMinimum 0 types.int;
         };
       };
 
@@ -6830,7 +7244,7 @@ let
       options = {
         "hostname" = mkOption {
           description = "Hostname is the hostname to be used in the value of the `Location`\nheader in the response.\nWhen empty, the hostname in the `Host` header of the request is used.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "path" = mkOption {
           description = "Path defines parameters used to modify the path of the incoming request.\nThe modified path is then used to construct the `Location` header. When\nempty, the request path is used as-is.\n\nSupport: Extended";
@@ -6840,15 +7254,28 @@ let
         };
         "port" = mkOption {
           description = "Port is the port to be used in the value of the `Location`\nheader in the response.\n\nIf no port is specified, the redirect port MUST be derived using the\nfollowing rules:\n\n* If redirect scheme is not-empty, the redirect port MUST be the well-known\n  port associated with the redirect scheme. Specifically \"http\" to port 80\n  and \"https\" to port 443. If the redirect scheme does not have a\n  well-known port, the listener port of the Gateway SHOULD be used.\n* If redirect scheme is empty, the redirect port MUST be the Gateway\n  Listener port.\n\nImplementations SHOULD NOT add the port number in the 'Location'\nheader in the following cases:\n\n* A Location header that will use HTTP (whether that is determined via\n  the Listener protocol or the Scheme field) _and_ use port 80.\n* A Location header that will use HTTPS (whether that is determined via\n  the Listener protocol or the Scheme field) _and_ use port 443.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "scheme" = mkOption {
           description = "Scheme is the scheme to be used in the value of the `Location` header in\nthe response. When empty, the scheme of the request is used.\n\nScheme redirects can affect the port of the redirect, for more information,\nrefer to the documentation for the port field of this filter.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "http"
+              "https"
+            ]
+          );
         };
         "statusCode" = mkOption {
           description = "StatusCode is the HTTP status code to be used in response.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.\n\nSupport: Core";
-          type = types.nullOr types.int;
+          type = types.nullOr (
+            types.enum [
+              301
+              302
+              303
+              307
+              308
+            ]
+          );
         };
       };
 
@@ -6866,15 +7293,18 @@ let
       options = {
         "replaceFullPath" = mkOption {
           description = "ReplaceFullPath specifies the value with which to replace the full path\nof a request during a rewrite or redirect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "replacePrefixMatch" = mkOption {
           description = "ReplacePrefixMatch specifies the value with which to replace the prefix\nmatch of a request during a rewrite or redirect. For example, a request\nto \"/foo/bar\" with a prefix match of \"/foo\" and a ReplacePrefixMatch\nof \"/xyz\" would be modified to \"/xyz/bar\".\n\nNote that this matches the behavior of the PathPrefix match type. This\nmatches full path elements. A path element refers to the list of labels\nin the path split by the `/` separator. When specified, a trailing `/` is\nignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all\nmatch the prefix `/abc`, but the path `/abcd` would not.\n\nReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.\nUsing any other HTTPRouteMatch type on the same HTTPRouteRule will result in\nthe implementation setting the Accepted Condition for the Route to `status: False`.\n\nRequest Path | Prefix Match | Replace Prefix | Modified Path";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of path modifier. Additional types may be\nadded in a future release of the API.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "ReplaceFullPath"
+            "ReplacePrefixMatch"
+          ];
         };
       };
 
@@ -6925,11 +7355,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -6941,11 +7371,11 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, the first entry with\nan equivalent name MUST be considered for a match. Subsequent entries\nwith an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -6957,7 +7387,7 @@ let
       options = {
         "hostname" = mkOption {
           description = "Hostname is the value to be used to replace the Host header value during\nforwarding.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
         "path" = mkOption {
           description = "Path defines a path rewrite.\n\nSupport: Extended";
@@ -6978,15 +7408,18 @@ let
       options = {
         "replaceFullPath" = mkOption {
           description = "ReplaceFullPath specifies the value with which to replace the full path\nof a request during a rewrite or redirect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "replacePrefixMatch" = mkOption {
           description = "ReplacePrefixMatch specifies the value with which to replace the prefix\nmatch of a request during a rewrite or redirect. For example, a request\nto \"/foo/bar\" with a prefix match of \"/foo\" and a ReplacePrefixMatch\nof \"/xyz\" would be modified to \"/xyz/bar\".\n\nNote that this matches the behavior of the PathPrefix match type. This\nmatches full path elements. A path element refers to the list of labels\nin the path split by the `/` separator. When specified, a trailing `/` is\nignored. For example, the paths `/abc`, `/abc/`, and `/abc/def` would all\nmatch the prefix `/abc`, but the path `/abcd` would not.\n\nReplacePrefixMatch is only compatible with a `PathPrefix` HTTPRouteMatch.\nUsing any other HTTPRouteMatch type on the same HTTPRouteRule will result in\nthe implementation setting the Accepted Condition for the Route to `status: False`.\n\nRequest Path | Prefix Match | Replace Prefix | Modified Path";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of path modifier. Additional types may be\nadded in a future release of the API.\n\nNote that values may be added to this enum, implementations\nmust ensure that unknown values will not cause a crash.\n\nUnknown values here must result in the implementation setting the\nAccepted Condition for the Route to `status: False`, with a\nReason of `UnsupportedValue`.";
-          type = types.str;
+          type = types.enum [
+            "ReplaceFullPath"
+            "ReplacePrefixMatch"
+          ];
         };
       };
 
@@ -7011,7 +7444,19 @@ let
         };
         "method" = mkOption {
           description = "Method specifies HTTP method matcher.\nWhen specified, this route will be matched only if the request has the\nspecified method.\n\nSupport: Extended";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "GET"
+              "HEAD"
+              "POST"
+              "PUT"
+              "DELETE"
+              "CONNECT"
+              "OPTIONS"
+              "TRACE"
+              "PATCH"
+            ]
+          );
         };
         "path" = mkOption {
           description = "Path specifies a HTTP request path matcher. If this field is not\nspecified, a default prefix match on the \"/\" path is provided.";
@@ -7042,15 +7487,20 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP Header to be matched. Name matching MUST be\ncase-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).\n\nIf multiple entries specify equivalent header names, only the first\nentry with an equivalent name MUST be considered for a match. Subsequent\nentries with an equivalent header name MUST be ignored. Due to the\ncase-insensitivity of header names, \"foo\" and \"Foo\" are considered\nequivalent.\n\nWhen a header is repeated in an HTTP request, it is\nimplementation-specific behavior as to how this is represented.\nGenerally, proxies should follow the guidance from the RFC:\nhttps://www.rfc-editor.org/rfc/rfc7230.html#section-3.2.2 regarding\nprocessing a repeated header, with special handling for \"Set-Cookie\".";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "type" = mkOption {
           description = "Type specifies how to match against the value of the header.\n\nSupport: Core (Exact)\n\nSupport: Implementation-specific (RegularExpression)\n\nSince RegularExpression HeaderMatchType has implementation-specific\nconformance, implementations can support POSIX, PCRE or any other dialects\nof regular expressions. Please read the implementation's documentation to\ndetermine the supported dialect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Exact"
+              "RegularExpression"
+            ]
+          );
         };
         "value" = mkOption {
           description = "Value is the value of HTTP Header to be matched.\n\nMust consist of printable US-ASCII characters, optionally separated\nby single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2";
-          type = types.str;
+          type = types.withMaxLength 4096 (types.withMinLength 1 types.str);
         };
       };
 
@@ -7064,11 +7514,17 @@ let
       options = {
         "type" = mkOption {
           description = "Type specifies how to match against the path Value.\n\nSupport: Core (Exact, PathPrefix)\n\nSupport: Implementation-specific (RegularExpression)";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Exact"
+              "PathPrefix"
+              "RegularExpression"
+            ]
+          );
         };
         "value" = mkOption {
           description = "Value of the HTTP path to match against.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 1024 types.str);
         };
       };
 
@@ -7083,15 +7539,20 @@ let
       options = {
         "name" = mkOption {
           description = "Name is the name of the HTTP query param to be matched. This must be an\nexact string match. (See\nhttps://tools.ietf.org/html/rfc7230#section-2.7.3).\n\nIf multiple entries specify equivalent query param names, only the first\nentry with an equivalent name MUST be considered for a match. Subsequent\nentries with an equivalent query param name MUST be ignored.\n\nIf a query param is repeated in an HTTP request, the behavior is\npurposely left undefined, since different data planes have different\ncapabilities. However, it is *recommended* that implementations should\nmatch against the first value of the param if the data plane supports it,\nas this behavior is expected in other load balancing contexts outside of\nthe Gateway API.\n\nUsers SHOULD NOT route traffic based on repeated query params to guard\nthemselves against potential differences in the implementations.";
-          type = types.str;
+          type = types.withMaxLength 256 (types.withMinLength 1 types.str);
         };
         "type" = mkOption {
           description = "Type specifies how to match against the value of the query parameter.\n\nSupport: Extended (Exact)\n\nSupport: Implementation-specific (RegularExpression)\n\nSince RegularExpression QueryParamMatchType has Implementation-specific\nconformance, implementations can support POSIX, PCRE or any other\ndialects of regular expressions. Please read the implementation's\ndocumentation to determine the supported dialect.";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Exact"
+              "RegularExpression"
+            ]
+          );
         };
         "value" = mkOption {
           description = "Value is the value of HTTP query param to be matched.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
       };
 
@@ -7113,7 +7574,7 @@ let
         };
         "codes" = mkOption {
           description = "Codes defines the HTTP response status codes for which a backend request\nshould be retried.\n\nSupport: Extended";
-          type = types.nullOr (types.listOf types.int);
+          type = types.nullOr (types.listOf (types.withMaximum 599 (types.withMinimum 400 types.int)));
         };
       };
 
@@ -7143,11 +7604,16 @@ let
         };
         "sessionName" = mkOption {
           description = "SessionName defines the name of the persistent session token\nwhich may be reflected in the cookie or the header. Users\nshould avoid reusing session names to prevent unintended\nconsequences, such as rejection or unpredictable behavior.\n\nSupport: Implementation-specific";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 128 types.str);
         };
         "type" = mkOption {
           description = "Type defines the type of session persistence such as through\nthe use of a header or cookie. Defaults to cookie based session\npersistence.\n\nSupport: Core for \"Cookie\" type\n\nSupport: Extended for \"Header\" type";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Cookie"
+              "Header"
+            ]
+          );
         };
       };
 
@@ -7165,7 +7631,12 @@ let
       options = {
         "lifetimeType" = mkOption {
           description = "LifetimeType specifies whether the cookie has a permanent or\nsession-based lifetime. A permanent cookie persists until its\nspecified expiry time, defined by the Expires or Max-Age cookie\nattributes, while a session cookie is deleted when the current\nsession ends.\n\nWhen set to \"Permanent\", AbsoluteTimeout indicates the\ncookie's lifetime via the Expires or Max-Age cookie attributes\nand is required.\n\nWhen set to \"Session\", AbsoluteTimeout indicates the\nabsolute lifetime of the cookie tracked by the gateway and\nis optional.\n\nDefaults to \"Session\".\n\nSupport: Core for \"Session\" type\n\nSupport: Extended for \"Permanent\" type";
-          type = types.nullOr types.str;
+          type = types.nullOr (
+            types.enum [
+              "Permanent"
+              "Session"
+            ]
+          );
         };
       };
 
@@ -7216,7 +7687,7 @@ let
         };
         "controllerName" = mkOption {
           description = "ControllerName is a domain/path string that indicates the name of the\ncontroller that wrote this status. This corresponds with the\ncontrollerName field on GatewayClass.\n\nExample: \"example.net/gateway-controller\".\n\nThe format of this field is DOMAIN \"/\" PATH, where DOMAIN and PATH are\nvalid Kubernetes names\n(https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).\n\nControllers MUST populate this field when writing status. Controllers should ensure that\nentries to status populated with their ControllerName are cleaned up when they are no\nlonger necessary.";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "parentRef" = mkOption {
           description = "ParentRef corresponds with a ParentRef in the spec that this\nRouteParentStatus struct describes the status of.";
@@ -7236,23 +7707,27 @@ let
         };
         "message" = mkOption {
           description = "message is a human readable message indicating details about the transition.\nThis may be an empty string.";
-          type = types.str;
+          type = types.withMaxLength 32768 types.str;
         };
         "observedGeneration" = mkOption {
           description = "observedGeneration represents the .metadata.generation that the condition was set based upon.\nFor instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date\nwith respect to the current state of the instance.";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMinimum 0 types.int);
         };
         "reason" = mkOption {
           description = "reason contains a programmatic identifier indicating the reason for the condition's last transition.\nProducers of specific condition types may define expected values and meanings for this field,\nand whether the values are considered a guaranteed API.\nThe value should be a CamelCase string.\nThis field may not be empty.";
-          type = types.str;
+          type = types.withMaxLength 1024 (types.withMinLength 1 types.str);
         };
         "status" = mkOption {
           description = "status of the condition, one of True, False, Unknown.";
-          type = types.str;
+          type = types.enum [
+            "True"
+            "False"
+            "Unknown"
+          ];
         };
         "type" = mkOption {
           description = "type of condition in CamelCase or in foo.example.com/CamelCase.";
-          type = types.str;
+          type = types.withMaxLength 316 types.str;
         };
       };
 
@@ -7266,27 +7741,27 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 types.str);
         };
         "kind" = mkOption {
           description = "Kind is kind of the referent.\n\nThere are two kinds of parent resources with \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nSupport for other resources is Implementation-Specific.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "name" = mkOption {
           description = "Name is the name of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent. When unspecified, this refers\nto the local namespace of the Route.\n\nNote that there are specific rules for ParentRefs which cross namespace\nboundaries. Cross-namespace references are only valid if they are explicitly\nallowed by something in the namespace they are referring to. For example:\nGateway has the AllowedRoutes field, and ReferenceGrant provides a\ngeneric way to enable any other kind of cross-namespace reference.\n\n\nParentRefs from a Route to a Service in the same namespace are \"producer\"\nroutes, which apply default routing rules to inbound connections from\nany namespace to the Service.\n\nParentRefs from a Route to a Service in a different namespace are\n\"consumer\" routes, and these routing rules are only applied to outbound\nconnections originating from the same namespace as the Route, for which\nthe intended destination of the connections are a Service targeted as a\nParentRef of the Route.\n\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 63 (types.withMinLength 1 types.str));
         };
         "port" = mkOption {
           description = "Port is the network port this Route targets. It can be interpreted\ndifferently based on the type of parent resource.\n\nWhen the parent resource is a Gateway, this targets all listeners\nlistening on the specified port that also support this kind of Route(and\nselect this Route). It's not recommended to set `Port` unless the\nnetworking behaviors specified in a Route must apply to a specific port\nas opposed to a listener(s) whose port(s) may be changed. When both Port\nand SectionName are specified, the name and port of the selected listener\nmust match both specified values.\n\n\nWhen the parent resource is a Service, this targets a specific port in the\nService spec. When both Port (experimental) and SectionName are specified,\nthe name and port of the selected port must match both specified values.\n\n\nImplementations MAY choose to support other parent resources.\nImplementations supporting other types of parent resources MUST clearly\ndocument how/if Port is interpreted.\n\nFor the purpose of status, an attachment is considered successful as\nlong as the parent resource accepts it partially. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment\nfrom the referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route,\nthe Route MUST be considered detached from the Gateway.\n\nSupport: Extended";
-          type = types.nullOr types.int;
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
         "sectionName" = mkOption {
           description = "SectionName is the name of a section within the target resource. In the\nfollowing resources, SectionName is interpreted as the following:\n\n* Gateway: Listener name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n* Service: Port name. When both Port (experimental) and SectionName\nare specified, the name and port of the selected listener must match\nboth specified values.\n\nImplementations MAY choose to support attaching Routes to other resources.\nIf that is the case, they MUST clearly document how SectionName is\ninterpreted.\n\nWhen unspecified (empty string), this will reference the entire resource.\nFor the purpose of status, an attachment is considered successful if at\nleast one section in the parent resource accepts it. For example, Gateway\nlisteners can restrict which Routes can attach to them by Route kind,\nnamespace, or hostname. If 1 of 2 Gateway listeners accept attachment from\nthe referencing Route, the Route MUST be considered successfully\nattached. If no Gateway listeners accept attachment from this Route, the\nRoute MUST be considered detached from the Gateway.\n\nSupport: Core";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 
@@ -7352,15 +7827,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen empty, the Kubernetes core API group is inferred.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is the kind of the referent. Although implementations may support\nadditional resources, the following types are part of the \"Core\"\nsupport level for this field.\n\nWhen used to permit a SecretObjectReference:\n\n* Gateway\n\nWhen used to permit a BackendObjectReference:\n\n* GRPCRoute\n* HTTPRoute\n* TCPRoute\n* TLSRoute\n* UDPRoute";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "namespace" = mkOption {
           description = "Namespace is the namespace of the referent.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
       };
 
@@ -7372,15 +7847,15 @@ let
       options = {
         "group" = mkOption {
           description = "Group is the group of the referent.\nWhen empty, the Kubernetes core API group is inferred.\n\nSupport: Core";
-          type = types.str;
+          type = types.withMaxLength 253 types.str;
         };
         "kind" = mkOption {
           description = "Kind is the kind of the referent. Although implementations may support\nadditional resources, the following types are part of the \"Core\"\nsupport level for this field:\n\n* Secret when used to permit a SecretObjectReference\n* Service when used to permit a BackendObjectReference";
-          type = types.str;
+          type = types.withMaxLength 63 (types.withMinLength 1 types.str);
         };
         "name" = mkOption {
           description = "Name is the name of the referent. When unspecified, this policy\nrefers to all resources of the specified Group and Kind in the local\nnamespace.";
-          type = types.nullOr types.str;
+          type = types.nullOr (types.withMaxLength 253 (types.withMinLength 1 types.str));
         };
       };
 

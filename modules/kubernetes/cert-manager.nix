@@ -66,7 +66,7 @@ in
               object;
         in
         lib.mkIf cfg.enable {
-          nixidy.applicationImports = [ ../../generated/cert-manager.nix ];
+          nixidy.applicationImports = [ ./_generated/cert-manager.nix ];
 
           applications.cert-manager = {
             inherit namespace;

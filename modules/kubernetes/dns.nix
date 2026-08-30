@@ -91,7 +91,7 @@ in
           cfg = config.modules.pihole;
         in
         lib.mkIf cfg.enable {
-          nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ../../generated/traefik.nix ];
+          nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
 
           applications.pihole = {
             inherit namespace;

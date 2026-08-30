@@ -21,10 +21,10 @@
         in
         lib.mkIf cfg.enable {
           nixidy.applicationImports = [
-            ../../generated/gateway-api.nix
-            ../../generated/traefik.nix
+            ./_generated/gateway-api.nix
+            ./_generated/traefik.nix
           ]
-          ++ lib.optionals config.modules.cert-manager.enable [ ../../generated/cert-manager.nix ];
+          ++ lib.optionals config.modules.cert-manager.enable [ ./_generated/cert-manager.nix ];
 
           applications.gateway = {
             namespace = "gateway";
