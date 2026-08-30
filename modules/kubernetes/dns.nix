@@ -89,6 +89,77 @@ in
       config =
         let
           cfg = config.modules.pihole;
+          unbound-config = /* yaml */ ''
+            server:
+              username: "" # for nix-built image
+              chroot: ""
+              port: 15335
+              interface: 127.0.0.1
+              access-control: 127.0.0.0/8 allow
+
+              num-threads: 2
+              incoming-num-tcp: 50
+              outgoing-num-tcp: 50
+
+              module-config: "validator iterator"
+              auto-trust-anchor-file: /var/lib/unbound/root.key
+              harden-glue: yes
+              harden-dnssec-stripped: yes
+              harden-below-nxdomain: yes
+              trust-anchor-signaling: yes
+              aggressive-nsec: yes
+              domain-insecure: "${self.constants.tailscale-domain}"
+              so-sndbuf: 0
+              infra-host-ttl: 60
+              infra-keep-probing: yes
+              private-address: 10.0.0.0/8
+              private-address: 172.16.0.0/12
+              private-address: 192.168.0.0/16
+              private-address: 169.254.0.0/16
+              private-address: fd00::/8
+              private-address: fe80::/10
+
+              qname-minimisation: yes
+              edns-buffer-size: 1232
+              prefetch: yes
+              prefetch-key: yes
+              hide-identity: yes
+              hide-version: yes
+              harden-large-queries: yes
+              harden-referral-path: yes
+              harden-algo-downgrade: yes
+              tls-cert-bundle: /etc/ssl/certs/ca-certificates.crt
+
+              # useful when debugging
+              verbosity: 1
+              use-syslog: no
+              logfile: ""
+              log-time-ascii: yes
+              log-queries: yes
+              log-replies: yes
+              log-servfail: yes
+              extended-statistics: yes
+
+            remote-control:
+              control-enable: yes
+              control-interface: 127.0.0.1
+              control-port: 15336
+              control-use-cert: no
+
+            forward-zone:
+              name: "${self.constants.tailscale-domain}"
+              forward-addr: 100.100.100.100
+
+            ${lib.optionalString (!recursive) /* yaml */ ''
+              forward-zone:
+                name: "."
+                forward-tls-upstream: yes
+                forward-first: no
+                forward-addr: 1.1.1.1@853#cloudflare-dns.com
+                forward-addr: 8.8.8.8@853#dns.google
+                forward-addr: 194.242.2.3@853#dns.mullvad.net
+            ''}
+          '';
         in
         lib.mkIf cfg.enable {
           nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
@@ -98,72 +169,7 @@ in
             createNamespace = true;
 
             resources = {
-              configMaps.unbound-conf.data."unbound.conf" = /* yaml */ ''
-                server:
-                  username: "" # for nix-built image
-                  chroot: ""
-                  port: 15335
-                  interface: 127.0.0.1
-                  access-control: 127.0.0.0/8 allow
-
-                  module-config: "validator iterator"
-                  auto-trust-anchor-file: /var/lib/unbound/root.key
-                  harden-glue: yes
-                  harden-dnssec-stripped: yes
-                  harden-below-nxdomain: yes
-                  trust-anchor-signaling: yes
-                  aggressive-nsec: yes
-                  domain-insecure: "${self.constants.tailscale-domain}"
-                  so-sndbuf: 0
-                  private-address: 10.0.0.0/8
-                  private-address: 172.16.0.0/12
-                  private-address: 192.168.0.0/16
-                  private-address: 169.254.0.0/16
-                  private-address: fd00::/8
-                  private-address: fe80::/10
-
-                  qname-minimisation: yes
-                  edns-buffer-size: 1232
-                  prefetch: yes
-                  prefetch-key: yes
-                  hide-identity: yes
-                  hide-version: yes
-                  harden-large-queries: yes
-                  harden-referral-path: yes
-                  harden-algo-downgrade: yes
-                  tls-cert-bundle: /etc/ssl/certs/ca-certificates.crt
-
-                  # useful when debugging
-                  verbosity: 1
-                  use-syslog: no
-                  logfile: ""
-                  log-time-ascii: yes
-                  log-queries: yes
-                  log-replies: yes
-                  log-servfail: yes
-                  extended-statistics: yes
-
-                remote-control:
-                  control-enable: yes
-                  control-interface: 127.0.0.1
-                  control-port: 15336
-                  control-use-cert: no
-
-                forward-zone:
-                  name: "${self.constants.tailscale-domain}"
-                  forward-addr: 100.100.100.100
-
-                ${lib.optionalString (!recursive) /* yaml */ ''
-                  forward-zone:
-                    name: "."
-                    forward-tls-upstream: yes
-                    forward-first: no
-                    forward-addr: 1.1.1.1@853#cloudflare-dns.com
-                    forward-addr: 8.8.8.8@853#dns.google
-                    forward-addr: 9.9.9.9@853#dns.quad9.net
-                    forward-addr: 194.242.2.3@853#dns.mullvad.net
-                ''}
-              '';
+              configMaps.unbound-conf.data."unbound.conf" = unbound-config;
 
               httpRoutes.pihole.spec = lib.mkIf config.modules.gateway.enable {
                 parentRefs = [
@@ -218,7 +224,10 @@ in
                 strategy.type = "Recreate";
                 selector.matchLabels.app = "pihole";
                 template = {
-                  metadata.labels.app = "pihole";
+                  metadata = {
+                    labels.app = "pihole";
+                    annotations."checksum/unbound-config" = builtins.hashString "sha256" unbound-config;
+                  };
                   spec = {
                     hostNetwork = true;
                     dnsPolicy = "Default";

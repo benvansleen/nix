@@ -77,29 +77,30 @@
               };
             };
 
-            resources.certificates.gateway-vansleen-dev.spec = lib.mkIf config.modules.cert-manager.enable {
-              inherit secretName;
-              dnsNames = [ "*.${domain}" ];
-              issuerRef = {
-                name = "letsencrypt-cloudflare";
-                kind = "ClusterIssuer";
+            resources = {
+              certificates.gateway-vansleen-dev.spec = lib.mkIf config.modules.cert-manager.enable {
+                inherit secretName;
+                dnsNames = [ "*.${domain}" ];
+                issuerRef = {
+                  name = "letsencrypt-cloudflare";
+                  kind = "ClusterIssuer";
+                };
               };
-            };
-
-            resources.ingressRoutes.traefik-dashboard.spec = {
-              entryPoints = [ "websecure" ];
-              routes = [
-                {
-                  match = "Host(`traefik.${domain}`)";
-                  services = [
-                    {
-                      name = "api@internal";
-                      kind = "TraefikService";
-                    }
-                  ];
-                }
-              ];
-              tls.secretName = secretName;
+              ingressRoutes.traefik-dashboard.spec = {
+                entryPoints = [ "websecure" ];
+                routes = [
+                  {
+                    match = "Host(`traefik.${domain}`)";
+                    services = [
+                      {
+                        name = "api@internal";
+                        kind = "TraefikService";
+                      }
+                    ];
+                  }
+                ];
+                tls.secretName = secretName;
+              };
             };
           };
         };
