@@ -15,6 +15,7 @@
               hostName = "desktop";
               sshUser = "remotebuild";
               protocol = "ssh-ng";
+              publicHostKey = "c3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUpmR1l2TkxHR3EvSkJabklIYWpHQzFPNEt0U3B1cm5lZEVabzZpQllFSGYgcm9vdEBxZW11Cg==";
               systems = [
                 "x86_64-linux"
                 "aarch64-linux"
