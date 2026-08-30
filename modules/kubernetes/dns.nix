@@ -227,7 +227,7 @@ in
                       pihole = {
                         ## MUST pre-pull image before upgrading; otherwise will imagepull will fail
                         ## due to dns outage. `ssh pi 'sudo k3s ctr images pull docker.io/pihole/pihole:<tag>'`
-                        image = "pihole/pihole:2026.04.1";
+                        image = "pihole/pihole:2026.07.2";
                         securityContext.capabilities.add = lib.mkIf dhcp [ "NET_ADMIN" ];
                         env = {
                           TZ.value = "America/New_York";
