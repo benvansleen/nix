@@ -129,7 +129,10 @@
               bind -T copy-mode-vi C-j send-keys -X page-down
 
               set -g status off
-              set-hook -g after-new-window      'if "[ #{session_windows} -gt 1 ]" "set-option -g status-style bg=default ; set status on"'
+              set -ag status-style "bg=default"
+              set -ag window-status-style "bg=default"
+              set -ag window-status-current-style "bg=default"
+              set-hook -g after-new-window      'if "[ #{session_windows} -gt 1 ]" "set status on"'
               set-hook -g after-kill-pane       'if "[ #{session_windows} -lt 2 ]" "set status off"'
               set-hook -g pane-exited           'if "[ #{session_windows} -lt 2 ]" "set status off"'
               set-hook -g window-layout-changed 'if "[ #{session_windows} -lt 2 ]" "set status off"'
