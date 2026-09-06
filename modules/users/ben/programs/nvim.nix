@@ -7,7 +7,7 @@
     inputs = {
       nixpkgs.follows = "nixpkgs";
       flake-parts.follows = "flake-parts";
-      pre-commit-hooks.follows = "git-hooks";
+      git-hooks.follows = "git-hooks";
       treefmt-nix.follows = "treefmt-nix";
     };
   };
@@ -21,7 +21,7 @@
     }:
     {
       imports = [
-        (inputs.nvim.homeManagerModules.default or inputs.nvim.homeManagerModules.nvim)
+        (inputs.nvim.homeModules.default or inputs.nvim.homeModules.nvim)
       ];
 
       config =

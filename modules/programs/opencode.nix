@@ -9,7 +9,7 @@
             autoupdate = false;
           };
           tui = {
-            theme = lib.mkForce "gruvbox"; # override stylix theme
+            theme = lib.mkForce "system"; # override stylix theme
           };
         };
         persist.directories = with config.xdg; [
