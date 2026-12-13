@@ -10,6 +10,7 @@
 
       stylix = {
         enable = osConfig.machine.desktop;
+        inherit (osConfig.stylix) enableReleaseChecks;
         autoEnable = true;
         overlays.enable = false;
         image = ./wallpapers/pensacola-beach-dimmed.png;

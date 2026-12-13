@@ -23,7 +23,7 @@
               (when (fs/exists? previous-generation)
                 (println (str "Version "
                               previous-generation " -> " current-generation ":"))
-                (shell "${lib.getExe pkgs.dix}" previous-generation current-generation)))
+                (shell "${lib.getExe pkgs.dix}" diff previous-generation current-generation)))
           '';
         };
 

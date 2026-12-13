@@ -1,6 +1,6 @@
 {
   flake.modules.homeManager.opencode =
-    { config, lib, ... }:
+    { config, ... }:
     {
       config = {
         programs.opencode = {
@@ -8,9 +8,7 @@
           settings = {
             autoupdate = false;
           };
-          tui = {
-            theme = lib.mkForce "system"; # override stylix theme
-          };
+          cli.theme.name = "system";
         };
         persist.directories = with config.xdg; [
           "${configHome}/opencode"

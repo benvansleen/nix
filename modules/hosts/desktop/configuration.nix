@@ -82,33 +82,19 @@
             KbdInteractiveAuthentication = false;
           };
         };
-        scx = {
+        scx-loader = {
           enable = true;
-          scheduler = "scx_rusty";
-          extraArgs = [
-            "--cache-level"
-            "3"
-
-            "--interval"
-            "3.0"
-
-            "--load-half-life"
-            "1.5"
-
-            "--greedy-threshold"
-            "2"
-
-            "--direct-greedy-under"
-            "85"
-
-            "--slice-us-underutil"
-            "20000"
-
-            "--slice-us-overutil"
-            "3000"
-
-            "--balanced-kworkers"
-          ];
+          config = {
+            default_sched = "scx_rusty";
+            cache_level = 3;
+            interval = 3.0;
+            load_half_life = 1.5;
+            greedy_threshold = 2;
+            direct_greedy_under = 85;
+            slice_us_underutil = 20000;
+            slice_us_overutil = 3000;
+            balanced_kworkers = true;
+          };
         };
         irqbalance.enable = true;
       };

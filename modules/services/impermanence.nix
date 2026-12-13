@@ -118,20 +118,9 @@
             directories = map normalize config.persist.directories;
           in
           lib.mkIf osConfig.persist.enable {
-            home = {
-              persistence.${osConfig.persist.root} = {
-                inherit directories;
-                files = [ ".ssh/known_hosts" ] ++ files;
-              };
-
-              activation."rm-persisted-files" = lib.hm.dag.entryBefore [ "checkLinkTargets" ] ''
-                for f in ${
-                  toString (lib.map (f: f.filePath) config.home.persistence.${osConfig.persist.root}.files)
-                }; do
-                    echo "Removing $f"
-                    rm $f || true
-                done
-              '';
+            home.persistence.${osConfig.persist.root} = {
+              inherit directories;
+              files = [ ".ssh/known_hosts" ] ++ files;
             };
           };
       };

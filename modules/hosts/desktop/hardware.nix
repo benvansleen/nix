@@ -5,7 +5,9 @@
 
   flake.modules.nixos.desktop-hardware =
     {
+      config,
       pkgs,
+      lib,
       ...
     }:
 
@@ -50,25 +52,29 @@
         # board support. To configure Thermalright fans, need to set
         # resizable addressable RGB zones to 8
         # https://www.reddit.com/r/OpenRGB/comments/1idmmke/thermalright_fan_rgb_not_changing/
-        services.hardware.openrgb = {
-          # Need to allow ~1min after systemd service starts before
-          # it can handle requests
-          enable = true;
-          package = pkgs.openrgb.overrideAttrs (_prev: {
-            version = "experimental";
-            src = pkgs.fetchFromGitLab {
-              owner = "CalcProgrammer1";
-              repo = "OpenRGB";
-              rev = "8a63cfbf2581ed35c7c771bcaa5516678238acc3";
-              hash = "sha256-UyllLHdyzZf/Fxp2oW2MDw0o28FruJBNiRZv7LL/mAo=";
-            };
-            patches = [ ];
-            postPatch = ''
-              patchShebangs scripts/build-udev-rules.sh
-              substituteInPlace scripts/build-udev-rules.sh \
-                --replace /usr/bin/env "${pkgs.coreutils}/bin/env"
-            '';
-          });
+        services.hardware.openrgb.enable = true;
+        powerManagement.resumeCommands = /* sh */ ''
+          ${pkgs.systemd}/bin/systemctl --no-block restart openrgb-color.service
+        '';
+        systemd.services.openrgb-color = {
+          description = "Apply motherboard lighting at boot and after resume";
+          wantedBy = [ "multi-user.target" ];
+          wants = [ "openrgb.service" ];
+          after = [ "openrgb.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            TimeoutStartSec = "90s";
+          };
+          script = /* sh */ ''
+            client=(${lib.getExe config.services.hardware.openrgb.package} --client 127.0.0.1:6472)
+            board="MSI MAG X670E TOMAHAWK WIFI (MS-7E12)"
+
+            # The SDK accepts connections before device discovery finishes.
+            until "''${client[@]}" --list-devices | ${pkgs.gnugrep}/bin/grep -Fq "$board"; do
+              sleep 2
+            done
+            exec "''${client[@]}" --device "$board" --mode static --color 080808
+          '';
         };
         persist.directories = [
           "/var/lib/OpenRGB"

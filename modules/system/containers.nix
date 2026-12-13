@@ -40,9 +40,9 @@
                 dates = "weekly";
               };
             };
-            containers.storage.settings = {
-              storage = {
-                driver = "overlay";
+            containers.storage = {
+              settings.storage.driver = "overlay";
+              rootful.settings.storage = {
                 graphroot = "/var/lib/containers/storage";
                 runroot = "/run/containers/storage";
               };
@@ -60,7 +60,7 @@
           ];
 
           persist.directories = [
-            config.virtualisation.containers.storage.settings.storage.graphroot
+            config.virtualisation.containers.storage.rootful.settings.storage.graphroot
           ];
         };
     };

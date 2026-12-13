@@ -124,11 +124,9 @@
           enableUserSlices = true;
         };
 
-        system.activationScripts = {
-          diffGens = ''
-            ${lib.getExe pkgs.dix} /run/current-system "$systemConfig"
-          '';
-        };
+        system.activationScripts.diffGens = ''
+          ${lib.getExe pkgs.dix} diff /run/current-system "$systemConfig"
+        '';
 
         time.timeZone = "America/New_York";
         i18n = {

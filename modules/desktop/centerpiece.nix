@@ -11,14 +11,17 @@
   };
 
   flake.modules.homeManager.centerpiece = moduleWithSystem (
-    { system, ... }:
+    { system, pkgs, ... }:
     { osConfig, lib, ... }:
     let
       available = builtins.hasAttr system inputs.centerpiece.hmModules;
     in
     {
       imports = [
-        inputs.centerpiece.hmModules.x86_64-linux.default
+        (import "${inputs.centerpiece}/home-manager-module.nix" {
+          inherit (pkgs) centerpiece;
+          inherit (inputs.centerpiece.packages.x86_64-linux) index-git-repositories;
+        })
       ];
 
       config = lib.mkIf (available && osConfig.machine.desktop) {

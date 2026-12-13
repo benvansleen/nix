@@ -15,10 +15,7 @@
 
       config = {
         boot = {
-          initrd.systemd = {
-            enable = true;
-            tpm2.enable = true;
-          };
+          initrd.systemd.tpm2.enable = true;
           loader.efi.efiSysMountPoint = "/boot";
         };
         security.tpm2.enable = true;

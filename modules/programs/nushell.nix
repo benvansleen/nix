@@ -38,6 +38,7 @@
 
           nushell = {
             enable = true;
+            loadSessionVariables = true;
             package = pkgs.nushell;
             plugins = with pkgs.nushellPlugins; [
               # formats

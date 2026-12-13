@@ -23,6 +23,8 @@
         stylix = {
           enable = true;
           autoEnable = true;
+          # Stylix main still targets 26.11 during the unstable release transition.
+          enableReleaseChecks = !(config.stylix.release == "26.11" && config.system.nixos.release == "27.05");
           homeManagerIntegration.autoImport = false;
           image = ../users/ben/wallpapers/pensacola-beach-dimmed.png;
           polarity = "dark";
@@ -46,6 +48,10 @@
     };
 
   flake.modules.homeManager.stylix = {
+    stylix.targets = {
+      river.enable = false;
+      opencode.enable = false;
+    };
     imports = [
       (inputs.stylix.homeModules.stylix or inputs.stylix.homeModules.default
         or inputs.stylix.homeManagerModules.stylix or inputs.stylix.homeManagerModules.default
