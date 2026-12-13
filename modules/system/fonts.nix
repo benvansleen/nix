@@ -1,11 +1,13 @@
 {
   flake.modules.nixos.fonts =
     {
+      config,
       pkgs,
+      lib,
       ...
     }:
     {
-      config = {
+      config = lib.mkIf config.machine.desktop {
         fonts = {
           enableDefaultPackages = true;
           packages = with pkgs.nerd-fonts; [

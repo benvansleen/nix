@@ -30,7 +30,7 @@
         in
         {
           wrappers.neovim = {
-            enable = true;
+            enable = osConfig.machine.desktop;
             settings = {
               nixdNixpkgsPath = "import ${pkgs.path} { }";
               nixdNixosPath = "${flake-outputs}.options";

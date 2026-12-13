@@ -1,13 +1,18 @@
 {
   flake.modules.homeManager.zsh =
-    { config, pkgs, ... }:
+    {
+      osConfig,
+      config,
+      pkgs,
+      ...
+    }:
     {
       config = {
         persist.files = [ "${config.xdg.dataHome}/zsh/history" ];
 
         programs = {
           atuin = {
-            enable = true;
+            enable = osConfig.machine.desktop;
             enableZshIntegration = true;
             settings = {
             };
