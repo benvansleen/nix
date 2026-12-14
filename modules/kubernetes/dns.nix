@@ -168,7 +168,6 @@ in
     {
       config,
       lib,
-      pkgs,
       ...
     }:
     {
@@ -319,15 +318,19 @@ in
                     annotations."checksum/unbound-config" = builtins.hashString "sha256" unbound-config;
                   };
                   spec = lib.mkMerge [
-                    (pihole.podSpec pkgs)
-                    (exporter.podSpec pkgs)
-                    (unbound.podSpec pkgs)
+                    pihole.podSpec
+                    exporter.podSpec
+                    unbound.podSpec
                     {
                       hostNetwork = true;
                       automountServiceAccountToken = false;
                       dnsPolicy = "Default";
                       containers = {
                         pihole = {
+                          resources.requests = {
+                            cpu = "50m";
+                            memory = "96Mi";
+                          };
                           securityContext.runAsUser = 0;
                           securityContext.capabilities.add = lib.mkIf dhcp [ "NET_ADMIN" ];
                           readinessProbe.tcpSocket.port = "dns-tcp";
@@ -377,6 +380,10 @@ in
                           };
                         };
                         unbound = {
+                          resources.requests = {
+                            cpu = "25m";
+                            memory = "48Mi";
+                          };
                           # The persistent DNSSEC trust anchor is owned by root.
                           securityContext.runAsUser = 0;
 
@@ -390,6 +397,10 @@ in
                           };
                         };
                         unbound-exporter = {
+                          resources.requests = {
+                            cpu = "10m";
+                            memory = "32Mi";
+                          };
                           args = [
                             "-unbound.ca="
                             "-unbound.cert="

@@ -136,47 +136,36 @@
           targets = lib.filterAttrs (
             _: host:
             (host.config.services.k3s.enable or false)
-            && builtins.hasAttr name (host.config.modules.k3s.packages or { })
+            && builtins.hasAttr name (host.config.modules.k3s.storeViews or { })
           ) self.nixosConfigurations;
           nodes = map (host: host.config.networking.hostName) (builtins.attrValues targets);
-          packages = lib.mapAttrs (_: host: host.config.modules.k3s.packages.${name}) targets;
-          command = pkg: if executable == null then lib.getExe pkg else lib.getExe' pkg executable;
-          multi = builtins.length nodes > 1;
+          views = lib.mapAttrs (_: host: host.config.modules.k3s.storeViews.${name}) targets;
           revision = builtins.substring 0 16 (
-            builtins.hashString "sha256" (builtins.toJSON (lib.mapAttrs (_: command) packages))
+            builtins.hashString "sha256" (builtins.toJSON (lib.mapAttrs (_: view: view.outPath) views))
           );
           directory = "k3s-nix/${name}-${revision}";
-          pathsFor =
-            pkgs: pkg:
+          volume = "nix-${name}";
+          # A normal store output keeps the view tied to the NixOS generation.
+          # Reflink when possible; auto-optimise-store can deduplicate copies.
+          storeView =
+            pkgs:
             let
+              pkg = package pkgs;
+              entry = if executable == null then lib.getExe pkg else lib.getExe' pkg executable;
               closure = pkgs.closureInfo { rootPaths = [ pkg ]; };
             in
-            lib.splitString "\n" (lib.removeSuffix "\n" (builtins.readFile "${closure}/store-paths"));
-          # Hosts sharing a package also share its closure. Keep first-seen
-          # order stable because the manifest numbers mounts by position.
-          roots = lib.unique (builtins.attrValues packages);
-          allPaths = pkgs: lib.unique (lib.concatMap (pathsFor pkgs) roots);
-          # A pod has identical mount destinations on every architecture. Resolve
-          # native inputs on the host and leave foreign store paths empty.
-          projection =
-            pkgs: pkg:
-            let
-              key = path: builtins.unsafeDiscardStringContext (builtins.baseNameOf path);
-              native = lib.genAttrs (map key (pathsFor pkgs pkg)) (_: true);
-              empty = pkgs.runCommand "empty-store-path" { } "mkdir $out";
-            in
-            pkgs.linkFarm "k3s-${name}" (
-              [
-                {
-                  name = "entrypoint";
-                  path = command pkg;
-                }
-              ]
-              ++ map (path: {
-                name = key path;
-                path = if builtins.hasAttr (key path) native then path else empty;
-              }) (allPaths pkgs)
-            );
+            pkgs.runCommandLocal "k3s-${name}-store-view" { } ''
+              entry=${lib.escapeShellArg entry}
+              if [[ ! -f "$entry" || ! -x "$entry" ]]; then
+                echo "${name}: missing or non-executable entrypoint: $entry" >&2
+                exit 1
+              fi
+              mkdir "$out"
+              while IFS= read -r path; do
+                cp -a --reflink=auto "$path" "$out/"
+              done < ${closure}/store-paths
+              ln -s "$entry" "$out/entrypoint"
+            '';
           sandbox =
             host:
             let
@@ -188,59 +177,21 @@
               images;
         in
         {
-          # Registration must not depend on discovery: each host reads the other
-          # hosts' registrations when building the multi-architecture projection.
-          nixosModule =
-            { config, pkgs, ... }:
-            let
-              pkg = config.modules.k3s.packages.${name};
-              closure = pkgs.closureInfo { rootPaths = [ pkg ]; };
-              check = pkgs.runCommand "check-k3s-${name}" { } ''
-                entry=${lib.escapeShellArg (command pkg)}
-                if [[ ! -f "$entry" || ! -x "$entry" ]]; then
-                  echo "${name}: missing or non-executable entrypoint: $entry" >&2
-                  exit 1
-                fi
-                while IFS= read -r path; do
-                  if [[ ! -d "$path" ]]; then
-                    echo "${name}: hostPath requires a directory: $path" >&2
-                    exit 1
-                  fi
-                done < ${closure}/store-paths
-                touch "$out"
-              '';
-            in
-            {
-              modules.k3s.packages.${name} = package pkgs;
-              system.checks = lib.mkIf config.services.k3s.enable [ check ];
-              system.extraDependencies = lib.mkIf (config.services.k3s.enable && !multi) [ pkg ];
-              environment.etc."k3s-nix/${name}" = lib.mkIf (config.services.k3s.enable && multi) {
-                target = directory;
-                source = projection pkgs pkg;
-              };
+          # Register independently of discovery to avoid cross-host recursion.
+          nixosModule = { config, pkgs, ... }: {
+            modules.k3s.storeViews.${name} = storeView pkgs;
+            environment.etc."k3s-nix/${name}" = lib.mkIf config.services.k3s.enable {
+              target = directory;
+              source = config.modules.k3s.storeViews.${name};
             };
+          };
           podSpec =
-            pkgs:
             assert lib.assertMsg (nodes != [ ]) "No enabled k3s node imports the nixosModule for ${name}";
             let
               images = lib.unique (map sandbox (builtins.attrValues targets));
-              entrypoint = "/etc/${directory}/entrypoint";
-              mounts =
-                lib.imap0 (i: path: {
-                  name = "nix-${name}-${toString i}";
-                  inherit path;
-                  source = if multi then "/etc/${directory}/${builtins.baseNameOf path}" else path;
-                  type = "Directory";
-                }) (allPaths pkgs)
-                ++ lib.optional multi {
-                  name = "nix-${name}-entry";
-                  path = entrypoint;
-                  source = entrypoint;
-                  type = "File";
-                };
             in
             (
-              if !multi then
+              if builtins.length nodes == 1 then
                 { nodeSelector."kubernetes.io/hostname" = builtins.head nodes; }
               else
                 {
@@ -260,17 +211,10 @@
                 }
             )
             // {
-              volumes = builtins.listToAttrs (
-                map (
-                  m:
-                  lib.nameValuePair m.name {
-                    hostPath = {
-                      path = m.source;
-                      inherit (m) type;
-                    };
-                  }
-                ) mounts
-              );
+              volumes.${volume}.hostPath = {
+                path = "/etc/${directory}";
+                type = "Directory";
+              };
               containers.${name} = {
                 # Reuse the k3s sandbox image; the command comes entirely from the host.
                 image =
@@ -279,18 +223,11 @@
                   else
                     throw "Mismatched k3s sandbox images for ${name}";
                 imagePullPolicy = "IfNotPresent";
-                command = [
-                  (if multi then entrypoint else command (builtins.head (builtins.attrValues packages)))
-                ];
-                volumeMounts = builtins.listToAttrs (
-                  map (
-                    m:
-                    lib.nameValuePair (builtins.unsafeDiscardStringContext m.path) {
-                      inherit (m) name;
-                      readOnly = true;
-                    }
-                  ) mounts
-                );
+                command = [ "/nix/store/entrypoint" ];
+                volumeMounts."/nix/store" = {
+                  name = volume;
+                  readOnly = true;
+                };
               };
             };
         };

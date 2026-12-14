@@ -44,7 +44,6 @@ in
     {
       config,
       lib,
-      pkgs,
       ...
     }:
     {
@@ -228,7 +227,7 @@ in
                   metadata.labels = prometheusLabels;
                   spec = lib.mkMerge [
                     (self.lib.performanceFavoredPodSpec prometheusLabels)
-                    (prometheus.podSpec pkgs)
+                    prometheus.podSpec
                     {
                       serviceAccountName = "prometheus";
                       securityContext = {
@@ -236,6 +235,10 @@ in
                         fsGroupChangePolicy = "OnRootMismatch";
                       };
                       containers.prometheus = {
+                        resources.requests = {
+                          cpu = "100m";
+                          memory = "256Mi";
+                        };
                         securityContext = {
                           runAsUser = 65534;
                           runAsGroup = 65534;
@@ -276,7 +279,7 @@ in
                   metadata.labels = grafanaLabels;
                   spec = lib.mkMerge [
                     (self.lib.performanceFavoredPodSpec grafanaLabels)
-                    (grafana.podSpec pkgs)
+                    grafana.podSpec
                     {
                       automountServiceAccountToken = false;
                       securityContext = {
@@ -284,6 +287,10 @@ in
                         fsGroupChangePolicy = "OnRootMismatch";
                       };
                       containers.grafana = {
+                        resources.requests = {
+                          cpu = "50m";
+                          memory = "256Mi";
+                        };
                         securityContext = {
                           runAsUser = 472;
                           runAsGroup = 472;

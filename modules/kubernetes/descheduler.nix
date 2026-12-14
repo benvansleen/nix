@@ -15,23 +15,36 @@ let
   };
   stuckPodReaperScript = /* bash */ ''
     min_age_seconds="''${MIN_AGE_SECONDS:-120}"
-    now="$(date -u +%s)"
+    # kubectl's --request-timeout interferes with in-cluster config discovery.
+    kube() {
+      timeout 15s kubectl "$@"
+    }
+    scan() {
+      # $node belongs to kubectl's Go template.
+      # shellcheck disable=SC2016
+      kube get nodes \
+        -o go-template='{{range .items}}{{$node := .metadata.name}}{{range .status.conditions}}{{if and (eq .type "Ready") (ne .status "True")}}{{$node}}{{"\n"}}{{end}}{{end}}{{end}}' |
+        while read -r node; do
+          kube get pods -A --field-selector="spec.nodeName=$node" \
+            -o go-template='{{range .items}}{{if .metadata.deletionTimestamp}}{{.metadata.namespace}} {{.metadata.name}} {{.metadata.deletionTimestamp}}{{"\n"}}{{end}}{{end}}' |
+            while read -r namespace pod timestamp; do
+              deleted=$(date -u -d "$timestamp" +%s) || continue
+              (( EPOCHSECONDS - deleted >= min_age_seconds )) || continue
+              # Never interpret a failed API request as proof that a node is down.
+              ready=$(kube get node "$node" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}') || continue
+              [[ "$ready" == False || "$ready" == Unknown ]] || continue
+              kube delete pod -n "$namespace" "$pod" \
+                --grace-period=0 --force --wait=false --dry-run="''${DRY_RUN:-none}"
+            done
+        done
+    }
 
-    kubectl get pods --all-namespaces \
-      -o go-template='{{range .items}}{{if .metadata.deletionTimestamp}}{{.metadata.namespace}} {{.metadata.name}} {{.spec.nodeName}} {{.metadata.deletionTimestamp}}{{"\n"}}{{end}}{{end}}' |
-      while read -r pod_namespace pod_name node_name deletion_timestamp; do
-        [ -n "$pod_namespace" ] || continue
-        [ -n "$node_name" ] || continue
-
-        node_ready="$(kubectl get node "$node_name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
-        [ "$node_ready" != "True" ] || continue
-
-        deletion_epoch="$(date -u -d "$deletion_timestamp" +%s)"
-        age_seconds="$((now - deletion_epoch))"
-        [ "$age_seconds" -ge "$min_age_seconds" ] || continue
-
-        kubectl delete pod -n "$pod_namespace" "$pod_name" --grace-period=0 --force --wait=false --dry-run="''${DRY_RUN:-none}"
-      done
+    trap 'exit 0' TERM INT
+    while true; do
+      scan || echo "Reaper scan failed; retrying in 60 seconds" >&2
+      sleep 60 &
+      wait "$!"
+    done
   '';
 in
 {
@@ -40,7 +53,6 @@ in
     {
       lib,
       config,
-      pkgs,
       charts,
       ...
     }:
@@ -62,8 +74,8 @@ in
             helm.releases.descheduler = {
               chart = charts.kubernetes-sigs.descheduler;
               values = {
-                kind = "CronJob";
-                schedule = "*/5 * * * *";
+                kind = "Deployment";
+                deschedulingInterval = "5m";
                 priorityClassName = "";
                 deschedulerPolicy.profiles = [
                   {
@@ -139,18 +151,16 @@ in
                 ];
               };
 
-              cronJobs.stuck-pod-reaper.spec = {
-                schedule = "* * * * *";
-                concurrencyPolicy = "Forbid";
-                successfulJobsHistoryLimit = 1;
-                failedJobsHistoryLimit = 3;
-                jobTemplate.spec = {
-                  backoffLimit = 0;
-                  template.spec = lib.mkMerge [
-                    (reaper.podSpec pkgs)
+              deployments.stuck-pod-reaper.spec = {
+                replicas = 1;
+                strategy.type = "Recreate";
+                selector.matchLabels.app = "stuck-pod-reaper";
+                template = {
+                  metadata.labels.app = "stuck-pod-reaper";
+                  spec = lib.mkMerge [
+                    reaper.podSpec
                     {
                       serviceAccountName = "stuck-pod-reaper";
-                      restartPolicy = "Never";
                       volumes.tmp.emptyDir = { };
                       containers.stuck-pod-reaper = {
                         volumeMounts."/tmp".name = "tmp";

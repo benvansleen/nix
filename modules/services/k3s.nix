@@ -11,11 +11,11 @@
       }:
       {
         options.modules.k3s = with lib; {
-          packages = mkOption {
+          storeViews = mkOption {
             type = types.attrsOf types.package;
             default = { };
             internal = true;
-            description = "Native packages registered by mkNixContainer modules on this node.";
+            description = "Native store views registered by mkNixContainer modules on this node.";
           };
           users = mkOption {
             type = with types; listOf str;

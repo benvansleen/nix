@@ -140,7 +140,7 @@ in
                     metadata.annotations."checksum/settings" = builtins.hashString "sha256" settings;
                     spec = lib.mkMerge [
                       (self.lib.performanceFavoredPodSpec podLabels)
-                      (searx.podSpec pkgs)
+                      searx.podSpec
                       {
                         automountServiceAccountToken = false;
                         securityContext = {
@@ -149,6 +149,10 @@ in
                           fsGroup = 977;
                         };
                         containers.searx = {
+                          resources.requests = {
+                            cpu = "50m";
+                            memory = "192Mi";
+                          };
                           env = {
                             HOME.value = "/tmp";
                             SEARXNG_SETTINGS_PATH.value = "/etc/searxng/settings.yml";

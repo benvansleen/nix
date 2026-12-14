@@ -45,10 +45,13 @@
             enable = true;
             settings = {
               diff = false;
-              ignored-words = [
-                "artic"
-                "facter"
-              ];
+              config.default = {
+                extend-ignore-re = [ "--inh-caps=" ];
+                extend-words = {
+                  artic = "artic";
+                  facter = "facter";
+                };
+              };
               exclude = [
                 "*.patch"
                 "**/_generated/*"
