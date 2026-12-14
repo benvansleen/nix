@@ -111,7 +111,11 @@
                 }
                 {
                   timeout = 30 * 60; # 30 minutes
-                  on-timeout = "systemctl suspend";
+                  on-timeout =
+                    if osConfig.machine.name == "laptop" then
+                      "${pkgs.systemd}/bin/systemd-ac-power || systemctl suspend"
+                    else
+                      "systemctl suspend";
                 }
               ];
             };

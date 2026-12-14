@@ -61,8 +61,11 @@
                 };
 
                 service = {
-                  type = "LoadBalancer";
-                  spec.loadBalancerClass = "tailscale";
+                  spec = {
+                    type = "LoadBalancer";
+                    loadBalancerClass = "tailscale";
+                  };
+
                   annotations."tailscale.com/hostname" = "gateway";
                 };
 

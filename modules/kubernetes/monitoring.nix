@@ -15,6 +15,19 @@ in
     {
       options.modules.monitoring = with lib; {
         enable = mkEnableOption "Grafana and Prometheus";
+        grafana.dashboards = mkOption {
+          type = types.attrsOf (
+            types.submodule {
+              options = {
+                id = mkOption { type = types.ints.positive; };
+                revision = mkOption { type = types.ints.positive; };
+                hash = mkOption { type = types.str; };
+              };
+            }
+          );
+          default = { };
+          description = "Pinned Grafana.com dashboards using the Prometheus datasource.";
+        };
         nodeExporterPort = mkOption {
           type = types.port;
           default = 9002;
@@ -25,6 +38,41 @@ in
       config =
         let
           cfg = config.modules.monitoring;
+          dashboardFiles = lib.mapAttrs' (
+            name: dashboard:
+            let
+              source = builtins.fetchurl {
+                url = "https://grafana.com/api/dashboards/${toString dashboard.id}/revisions/${toString dashboard.revision}/download";
+                sha256 = dashboard.hash;
+              };
+              json = builtins.fromJSON (builtins.readFile source);
+              # kubectl apply stores an escaped copy in a 256 KiB annotation.
+              # Drop editor-only metadata, including queries inside collapsed rows.
+              compactPanel =
+                panel:
+                panel
+                // lib.optionalAttrs (panel ? targets) {
+                  targets = map (target: removeAttrs target [ "editorMode" ]) panel.targets;
+                }
+                // lib.optionalAttrs (panel ? panels) {
+                  panels = map compactPanel panel.panels;
+                };
+              compact =
+                removeAttrs json [
+                  "__inputs"
+                  "__requires"
+                ]
+                // {
+                  panels = map compactPanel json.panels;
+                };
+              # File provisioning skips Grafana's interactive datasource import.
+              inputs = builtins.filter (input: input.pluginId or null == "prometheus") (json.__inputs or [ ]);
+              content = builtins.replaceStrings (map (input: "\${${input.name}}") inputs) (map (
+                _: "Prometheus"
+              ) inputs) (builtins.toJSON compact);
+            in
+            lib.nameValuePair "${name}.json" content
+          ) cfg.grafana.dashboards;
         in
         lib.mkIf cfg.enable {
           nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
@@ -63,46 +111,55 @@ in
                 ];
               };
 
-              configMaps.prometheus.data."prometheus.yml" = /* yaml */ ''
-                global:
-                  scrape_interval: 15s
-
-                scrape_configs:
-                  - job_name: prometheus
-                    static_configs:
-                      - targets:
-                          - localhost:9090
-
-                  - job_name: node-exporter
-                    kubernetes_sd_configs:
-                      - role: node
-                    relabel_configs:
-                      - source_labels: [__meta_kubernetes_node_address_InternalIP]
-                        regex: (.+)
-                        target_label: __address__
-                        replacement: $1:${toString cfg.nodeExporterPort}
-                      - source_labels: [__meta_kubernetes_node_name]
-                        target_label: instance
-                      - action: labelmap
-                        regex: __meta_kubernetes_node_label_(.+)
-
-                  - job_name: traefik
-                    static_configs:
-                      - targets:
-                          - traefik-metrics.gateway.svc.cluster.local:9100
-
-                  - job_name: unbound
-                    static_configs:
-                      - targets:
-                          - pihole-unbound-metrics.dns.svc.cluster.local:9167
-              '';
-
               configMaps = {
+                prometheus.data."prometheus.yml" = /* yaml */ ''
+                  global:
+                    scrape_interval: 15s
+
+                  scrape_configs:
+                    - job_name: prometheus
+                      static_configs:
+                        - targets:
+                            - localhost:9090
+
+                    - job_name: node-exporter
+                      kubernetes_sd_configs:
+                        - role: node
+                      relabel_configs:
+                        - source_labels: [__meta_kubernetes_node_address_InternalIP]
+                          regex: (.+)
+                          target_label: __address__
+                          replacement: $1:${toString cfg.nodeExporterPort}
+                        - source_labels: [__meta_kubernetes_node_name]
+                          target_label: instance
+                        - action: labelmap
+                          regex: __meta_kubernetes_node_label_(.+)
+
+                    - job_name: traefik
+                      static_configs:
+                        - targets:
+                            - traefik-metrics.gateway.svc.cluster.local:9100
+
+                    - job_name: unbound
+                      static_configs:
+                        - targets:
+                            - pihole-unbound-metrics.dns.svc.cluster.local:9167
+                '';
+                grafana-dashboard-provider.data."dashboards.yml" = /* yaml */ ''
+                  apiVersion: 1
+                  providers:
+                    - name: public
+                      type: file
+                      updateIntervalSeconds: 30
+                      options:
+                        path: /etc/grafana/dashboards
+                '';
                 grafana-datasources.data."datasources.yml" = /* yaml */ ''
                   apiVersion: 1
 
                   datasources:
                     - name: Prometheus
+                      uid: Prometheus
                       type: prometheus
                       access: proxy
                       url: http://prometheus:9090
@@ -120,7 +177,13 @@ in
                     org_role = Admin
                   '';
                 };
-              };
+              }
+              // lib.mapAttrs' (
+                name: _:
+                lib.nameValuePair "grafana-dashboard-${name}" {
+                  data."${name}.json" = dashboardFiles."${name}.json";
+                }
+              ) cfg.grafana.dashboards;
 
               deployments.prometheus.spec = {
                 replicas = 1;
@@ -175,6 +238,8 @@ in
                       ports.http.containerPort = 3000;
                       volumeMounts = {
                         "/etc/grafana/provisioning/datasources".name = "datasources";
+                        "/etc/grafana/provisioning/dashboards".name = "dashboard-provider";
+                        "/etc/grafana/dashboards".name = "dashboards";
                         "/etc/grafana/grafana.ini" = {
                           name = "grafana-config";
                           subPath = "grafana.ini";
@@ -184,22 +249,18 @@ in
                     };
                     volumes = {
                       datasources.configMap.name = "grafana-datasources";
+                      dashboard-provider.configMap.name = "grafana-dashboard-provider";
+                      dashboards.projected.sources = lib.mapAttrsToList (name: _: {
+                        configMap.name = "grafana-dashboard-${name}";
+                      }) cfg.grafana.dashboards;
                       grafana-config.configMap.name = "grafana-config";
-                      data.persistentVolumeClaim.claimName = "grafana-data-longhorn";
+                      data.emptyDir = { };
                     };
                   };
                 };
               };
 
               persistentVolumeClaims = {
-                grafana-data-longhorn = {
-                  metadata.name = "grafana-data-longhorn";
-                  spec = {
-                    accessModes = [ "ReadWriteOnce" ];
-                    storageClassName = "longhorn";
-                    resources.requests.storage = "1Gi";
-                  };
-                };
                 prometheus-data-longhorn = {
                   metadata.name = "prometheus-data-longhorn";
                   spec = {

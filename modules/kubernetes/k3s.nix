@@ -36,6 +36,23 @@
         gateway.enable = true;
         longhorn.enable = true;
         monitoring.enable = true;
+        monitoring.grafana.dashboards = {
+          node-exporter-full = {
+            id = 1860;
+            revision = 46;
+            hash = "sha256-5Y3cXcU11MkB+U2pZIvD49Wue2946Y4YW86LKJlhzqM=";
+          };
+          traefik = {
+            id = 17347;
+            revision = 9;
+            hash = "sha256-75wQgoN+rIQO4LENbAxTWDHSgKpGsNaaUAPgATekFyc=";
+          };
+          unbound = {
+            id = 9604;
+            revision = 2;
+            hash = "sha256-rDwPBgOPBpjVwWLm0S0+T7wpAvm1Y8KSr6EQAaWafnw=";
+          };
+        };
         nginx.enable = false;
         pihole.enable = true;
         searx.enable = true;

@@ -294,17 +294,15 @@
               "--advertise-address=\${K3S_TAILSCALE_IP}"
               "--tls-san=\${K3S_TAILSCALE_IP}"
             ];
-          }
-          // (
-            if (config.machine.name == cfg.primary) then
-              {
-                clusterInit = true;
-              }
-            else
-              {
-                serverAddr = "https://${cfg.primary}:6443";
-              }
-          );
+            # A single server uses embedded SQLite; clusterInit would bootstrap etcd.
+            clusterInit = false;
+          };
+          assertions = [
+            {
+              assertion = config.machine.name == cfg.primary;
+              message = "The SQLite-backed k3s server must be the primary node.";
+            }
+          ];
         };
       };
 
