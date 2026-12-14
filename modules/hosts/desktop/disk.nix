@@ -24,7 +24,7 @@
         swapDevices = [ ];
         zramSwap = {
           enable = true;
-          algorithm = "ztd";
+          algorithm = "zstd";
           memoryPercent = 50;
         };
 

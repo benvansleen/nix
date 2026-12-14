@@ -2,7 +2,7 @@
 
 {
   flake.modules.nixos.nix =
-    { config, ... }:
+    { config, lib, ... }:
     {
       config = {
         nixpkgs.flake = {
@@ -41,7 +41,7 @@
             accept-flake-config = true;
             auto-optimise-store = true;
             builders-use-substitutes = true;
-            cores = 0;
+            cores = lib.mkDefault 0;
             connect-timeout = 5;
             download-buffer-size = 524288000;
             experimental-features = [

@@ -55,9 +55,10 @@
       nix = {
         gc.automatic = lib.mkForce false;
         settings = {
-          cores = 0;
-          max-jobs = 8;
-          max-substitution-jobs = "48";
+          # Share the 24 hardware threads across concurrent builds.
+          cores = 6;
+          max-jobs = 4;
+          max-substitution-jobs = 24;
         };
       };
 
@@ -85,20 +86,18 @@
         scx-loader = {
           enable = true;
           config = {
-            default_sched = "scx_rusty";
-            cache_level = 3;
-            interval = 3.0;
-            load_half_life = 1.5;
-            greedy_threshold = 2;
-            direct_greedy_under = 85;
-            slice_us_underutil = 20000;
-            slice_us_overutil = 3000;
-            balanced_kworkers = true;
+            default_sched = "scx_lavd";
+            scheds.scx_lavd.auto_mode = [
+              "--autopilot"
+              "--pinned-slice-us"
+              "500"
+            ];
           };
         };
         irqbalance.enable = true;
       };
-      powerManagement.cpuFreqGovernor = "schedutil";
+      # Active AMD P-State uses EPP for dynamic scaling, including boost.
+      powerManagement.cpuFreqGovernor = "powersave";
 
       # Experimental
       ## Currently get `mkcomposefs: command not found` error

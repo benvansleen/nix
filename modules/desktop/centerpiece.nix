@@ -24,6 +24,12 @@
         })
       ];
 
+      # The pinned Home Manager module predates the required surface color.
+      options.programs.centerpiece.config.color.surface = lib.mkOption {
+        type = lib.types.str;
+        default = "#303030";
+      };
+
       config = lib.mkIf (available && osConfig.machine.desktop) {
         programs = {
           centerpiece = {
