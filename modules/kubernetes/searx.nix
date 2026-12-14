@@ -81,16 +81,21 @@ in
                   "html"
                   "json"
                 ];
-                engines =
-                  map
-                    (name: {
-                      inherit name;
-                      disabled = false;
-                    })
-                    [
-                      "bing"
-                      "mwmbl"
-                    ];
+                engines = [
+                  # Brave Web cloaks result URLs (searxng/searxng#6967).
+                  {
+                    name = "brave";
+                    disabled = true;
+                  }
+                  {
+                    name = "bing";
+                    disabled = false;
+                  }
+                  {
+                    name = "mwmbl";
+                    disabled = false;
+                  }
+                ];
                 ui = {
                   default_locale = "en";
                   query_in_title = false;
