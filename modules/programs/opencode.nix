@@ -5,6 +5,7 @@
       config = {
         programs.opencode = {
           enable = true;
+          mutableSettings = true;
           settings = {
             autoupdate = false;
           };

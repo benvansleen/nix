@@ -2,6 +2,31 @@
 
 let
   namespace = "monitoring";
+  prometheus = self.lib.mkNixContainer {
+    name = "prometheus";
+    package = pkgs: pkgs.prometheus;
+    executable = "prometheus";
+  };
+  grafana = self.lib.mkNixContainer {
+    name = "grafana";
+    package =
+      pkgs:
+      let
+        plugins = pkgs.linkFarm "grafana-plugins" {
+          prometheus = pkgs.grafanaPlugins.prometheus;
+        };
+      in
+      pkgs.writeShellApplication {
+        name = "grafana-server";
+        text = ''
+          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+          export GF_PATHS_PLUGINS=${plugins}
+          exec ${pkgs.grafana}/bin/grafana server \
+            --homepath=${pkgs.grafana}/share/grafana \
+            --config=/etc/grafana/grafana.ini
+        '';
+      };
+  };
   prometheusLabels = {
     app = "prometheus";
   };
@@ -10,8 +35,18 @@ let
   };
 in
 {
+  flake.modules.nixos.k3s.imports = [
+    prometheus.nixosModule
+    grafana.nixosModule
+  ];
+
   flake.modules.kubernetes.monitoring =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     {
       options.modules.monitoring = with lib; {
         enable = mkEnableOption "Grafana and Prometheus";
@@ -191,34 +226,45 @@ in
                 selector.matchLabels = prometheusLabels;
                 template = {
                   metadata.labels = prometheusLabels;
-                  spec = (self.lib.performanceFavoredPodSpec prometheusLabels) // {
-                    serviceAccountName = "prometheus";
-                    securityContext = {
-                      fsGroup = 65534;
-                      fsGroupChangePolicy = "OnRootMismatch";
-                    };
-                    containers.prometheus = {
-                      image = "prom/prometheus:v2.55.1";
-                      args = [
-                        "--config.file=/etc/prometheus/prometheus.yml"
-                        "--storage.tsdb.path=/prometheus"
-                        "--storage.tsdb.retention.time=30d"
-                        "--web.enable-lifecycle"
-                      ];
-                      ports.http.containerPort = 9090;
-                      volumeMounts = {
-                        "/etc/prometheus/prometheus.yml" = {
-                          name = "config";
-                          subPath = "prometheus.yml";
-                        };
-                        "/prometheus".name = "data";
+                  spec = lib.mkMerge [
+                    (self.lib.performanceFavoredPodSpec prometheusLabels)
+                    (prometheus.podSpec pkgs)
+                    {
+                      serviceAccountName = "prometheus";
+                      securityContext = {
+                        fsGroup = 65534;
+                        fsGroupChangePolicy = "OnRootMismatch";
                       };
-                    };
-                    volumes = {
-                      config.configMap.name = "prometheus";
-                      data.persistentVolumeClaim.claimName = "prometheus-data-longhorn";
-                    };
-                  };
+                      containers.prometheus = {
+                        securityContext = {
+                          runAsUser = 65534;
+                          runAsGroup = 65534;
+                        };
+                        readinessProbe.httpGet = {
+                          path = "/-/ready";
+                          port = "http";
+                        };
+                        args = [
+                          "--config.file=/etc/prometheus/prometheus.yml"
+                          "--storage.tsdb.path=/prometheus"
+                          "--storage.tsdb.retention.time=30d"
+                          "--web.enable-lifecycle"
+                        ];
+                        ports.http.containerPort = 9090;
+                        volumeMounts = {
+                          "/etc/prometheus/prometheus.yml" = {
+                            name = "config";
+                            subPath = "prometheus.yml";
+                          };
+                          "/prometheus".name = "data";
+                        };
+                      };
+                      volumes = {
+                        config.configMap.name = "prometheus";
+                        data.persistentVolumeClaim.claimName = "prometheus-data-longhorn";
+                      };
+                    }
+                  ];
                 };
               };
 
@@ -228,35 +274,61 @@ in
                 selector.matchLabels = grafanaLabels;
                 template = {
                   metadata.labels = grafanaLabels;
-                  spec = (self.lib.performanceFavoredPodSpec grafanaLabels) // {
-                    securityContext = {
-                      fsGroup = 472;
-                      fsGroupChangePolicy = "OnRootMismatch";
-                    };
-                    containers.grafana = {
-                      image = "grafana/grafana:11.5.2";
-                      ports.http.containerPort = 3000;
-                      volumeMounts = {
-                        "/etc/grafana/provisioning/datasources".name = "datasources";
-                        "/etc/grafana/provisioning/dashboards".name = "dashboard-provider";
-                        "/etc/grafana/dashboards".name = "dashboards";
-                        "/etc/grafana/grafana.ini" = {
-                          name = "grafana-config";
-                          subPath = "grafana.ini";
-                        };
-                        "/var/lib/grafana".name = "data";
+                  spec = lib.mkMerge [
+                    (self.lib.performanceFavoredPodSpec grafanaLabels)
+                    (grafana.podSpec pkgs)
+                    {
+                      automountServiceAccountToken = false;
+                      securityContext = {
+                        fsGroup = 472;
+                        fsGroupChangePolicy = "OnRootMismatch";
                       };
-                    };
-                    volumes = {
-                      datasources.configMap.name = "grafana-datasources";
-                      dashboard-provider.configMap.name = "grafana-dashboard-provider";
-                      dashboards.projected.sources = lib.mapAttrsToList (name: _: {
-                        configMap.name = "grafana-dashboard-${name}";
-                      }) cfg.grafana.dashboards;
-                      grafana-config.configMap.name = "grafana-config";
-                      data.emptyDir = { };
-                    };
-                  };
+                      containers.grafana = {
+                        securityContext = {
+                          runAsUser = 472;
+                          runAsGroup = 472;
+                        };
+                        env = {
+                          HOME.value = "/var/lib/grafana";
+                          GF_PATHS_DATA.value = "/var/lib/grafana";
+                          GF_PATHS_LOGS.value = "/var/lib/grafana/logs";
+                          GF_PLUGINS_PREINSTALL_DISABLED.value = "true";
+                          GF_PLUGIN_CANVAS_AS_EXTERNAL.value = "false";
+                          GF_PATHS_PROVISIONING.value = "/etc/grafana/provisioning";
+                        };
+                        readinessProbe.httpGet = {
+                          path = "/api/health";
+                          port = "http";
+                        };
+                        ports.http.containerPort = 3000;
+                        volumeMounts = {
+                          "/etc/grafana/provisioning/datasources".name = "datasources";
+                          "/etc/grafana/provisioning/dashboards".name = "dashboard-provider";
+                          "/etc/grafana/provisioning/plugins".name = "plugin-config";
+                          "/etc/grafana/provisioning/alerting".name = "alerting-config";
+                          "/etc/grafana/dashboards".name = "dashboards";
+                          "/etc/grafana/grafana.ini" = {
+                            name = "grafana-config";
+                            subPath = "grafana.ini";
+                          };
+                          "/var/lib/grafana".name = "data";
+                          "/tmp".name = "tmp";
+                        };
+                      };
+                      volumes = {
+                        datasources.configMap.name = "grafana-datasources";
+                        dashboard-provider.configMap.name = "grafana-dashboard-provider";
+                        plugin-config.emptyDir = { };
+                        alerting-config.emptyDir = { };
+                        dashboards.projected.sources = lib.mapAttrsToList (name: _: {
+                          configMap.name = "grafana-dashboard-${name}";
+                        }) cfg.grafana.dashboards;
+                        grafana-config.configMap.name = "grafana-config";
+                        data.emptyDir = { };
+                        tmp.emptyDir = { };
+                      };
+                    }
+                  ];
                 };
               };
 

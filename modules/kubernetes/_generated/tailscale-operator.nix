@@ -425,6 +425,10 @@ let
           description = "Hostname is the fully qualified domain name of the Connector replica.\nIf MagicDNS is enabled in your tailnet, it is the MagicDNS name of the\nnode.";
           type = types.nullOr types.str;
         };
+        "staticEndpoints" = mkOption {
+          description = "StaticEndpoints are user configured, 'static' endpoints by which\ntailnet peers can reach this device.";
+          type = types.nullOr (types.listOf types.str);
+        };
         "tailnetIPs" = mkOption {
           description = "TailnetIPs is the set of tailnet IP addresses (both IPv4 and IPv6)\nassigned to the Connector replica.";
           type = types.nullOr (types.listOf types.str);
@@ -433,6 +437,7 @@ let
 
       config = {
         "hostname" = mkOverride 1002 null;
+        "staticEndpoints" = mkOverride 1002 null;
         "tailnetIPs" = mkOverride 1002 null;
       };
 
@@ -537,6 +542,16 @@ let
           description = "If specified, applies affinity rules to the pods deployed by the DNSConfig resource.";
           type = types.nullOr (submoduleOf "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodAffinity");
         };
+        "imagePullSecrets" = mkOption {
+          description = "Nameserver Pod's image pull Secrets.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#PodSpec";
+          type = types.nullOr (
+            coerceAttrsOfSubmodulesToListByKey
+              "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodImagePullSecrets"
+              "name"
+              [ ]
+          );
+          apply = attrsToList;
+        };
         "nodeSelector" = mkOption {
           description = "If specified, applies node selector rules to the pods deployed by the DNSConfig resource.";
           type = types.nullOr (types.attrsOf types.str);
@@ -551,6 +566,7 @@ let
 
       config = {
         "affinity" = mkOverride 1002 null;
+        "imagePullSecrets" = mkOverride 1002 null;
         "nodeSelector" = mkOverride 1002 null;
         "tolerations" = mkOverride 1002 null;
       };
@@ -1427,6 +1443,20 @@ let
         };
 
       };
+    "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodImagePullSecrets" = {
+
+      options = {
+        "name" = mkOption {
+          description = "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names";
+          type = types.nullOr types.str;
+        };
+      };
+
+      config = {
+        "name" = mkOverride 1002 null;
+      };
+
+    };
     "tailscale.com.v1alpha1.DNSConfigSpecNameserverPodTolerations" = {
 
       options = {
@@ -1439,7 +1469,7 @@ let
           type = types.nullOr types.str;
         };
         "operator" = mkOption {
-          description = "Operator represents a key's relationship to the value.\nValid operators are Exists and Equal. Defaults to Equal.\nExists is equivalent to wildcard for value, so that a pod can\ntolerate all taints of a particular category.";
+          description = "Operator represents a key's relationship to the value.\nValid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.\nExists is equivalent to wildcard for value, so that a pod can\ntolerate all taints of a particular category.\nLt and Gt perform numeric comparisons (requires feature gate TaintTolerationComparisonOperators).";
           type = types.nullOr types.str;
         };
         "tolerationSeconds" = mkOption {
@@ -1559,7 +1589,7 @@ let
         };
         "metadata" = mkOption {
           description = "Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata";
-          type = globalSubmoduleOf "io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta";
+          type = types.nullOr (globalSubmoduleOf "io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta");
         };
         "spec" = mkOption {
           description = "Spec describes the desired state of the PeerRelay.\nMore info:\nhttps://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status";
@@ -1574,6 +1604,7 @@ let
       config = {
         "apiVersion" = mkOverride 1002 null;
         "kind" = mkOverride 1002 null;
+        "metadata" = mkOverride 1002 null;
         "status" = mkOverride 1002 null;
       };
 
@@ -1582,31 +1613,35 @@ let
 
       options = {
         "aws" = mkOption {
-          description = "AWS contains configuration for pinning each replica to a specific AWS Elastic IP and subnet. Only meaningful\nwhen running on EKS with the AWS Load Balancer Controller. When set, the per-replica values override any\naws-load-balancer-eip-allocations or aws-load-balancer-subnets values supplied via spec.service.annotations.\n\nLeave this unset unless the peer relays must be reachable on addresses you control. Pinning a subnet\nconfines a replica's load balancer to that subnet's availability zone, and an AWS Network Load Balancer\nonly forwards to targets in a zone that is enabled on it, so a replica whose pod is scheduled into any\nother zone stops receiving traffic. Setting this field therefore also requires pinning the pods to the\nmatching zone with a ProxyClass, as described on ElasticIPs. Without this field the AWS Load Balancer\nController instead provisions each load balancer across every zone it discovers, and the operator turns on\ncross-zone load balancing so the replica is reachable wherever it happens to be scheduled, with no\nscheduling constraints needed.";
+          description = "AWS pins each replica to an AWS Elastic IP and subnet. It applies only on EKS with the AWS Load Balancer\nController. Leave it unset unless the peer relays must be reachable on addresses you control. When set,\nyou must also pin the pods to one availability zone, as ElasticIPs describes. If unset, each load\nbalancer spans every zone the controller finds, and the replica is reachable in any zone. See\nhttps://tailscale.com/docs/kubernetes-operator/peer-relay.";
           type = types.nullOr (submoduleOf "tailscale.com.v1alpha1.PeerRelaySpecAws");
         };
         "hostnamePrefix" = mkOption {
-          description = "HostnamePrefix specifies the hostname prefix for each\nreplica. Each device will have the integer number\nfrom its StatefulSet pod appended to this prefix to form the full hostname.\nHostnamePrefix can contain lower case letters, numbers and dashes, it\nmust not start with a dash and must be between 1 and 62 characters long.";
+          description = "HostnamePrefix is the hostname prefix for each replica. The operator appends the replica index to form\nthe full hostname, for example my-relay-0. If unset, the operator uses the PeerRelay name. The prefix can\ncontain lowercase letters, numbers, and dashes. It must not start with a dash and must be 1 to 62\ncharacters long.";
           type = types.nullOr types.str;
         };
         "proxyClass" = mkOption {
-          description = "ProxyClass is the name of the ProxyClass custom resource that\ncontains configuration options that should be applied to the\nresources created for this PeerRelay. If unset, the operator will\ncreate resources with the default configuration.";
+          description = "ProxyClass is the name of a ProxyClass to apply to the resources the operator creates for this PeerRelay.\nIf unset, the operator uses the default configuration.";
           type = types.nullOr types.str;
         };
         "replicas" = mkOption {
-          description = "Replicas specifies how many devices to create. Set this to enable\nhigh availability for peer relays.\nhttps://tailscale.com/kb/1115/high-availability. Defaults to 1.";
+          description = "Replicas is the number of peer relay devices to run. Run more than one for high availability. Defaults\nto 1. See https://tailscale.com/kb/1115/high-availability.";
           type = types.nullOr (types.withMinimum 0 types.int);
         };
         "service" = mkOption {
-          description = "Service contains configuration values to modify the LoadBalancer service used to expose the peer relay.";
+          description = "Service configures the LoadBalancer Service that the operator creates for each replica.";
           type = types.nullOr (submoduleOf "tailscale.com.v1alpha1.PeerRelaySpecService");
         };
+        "staticEndpoints" = mkOption {
+          description = "StaticEndpoints lists extra address:port pairs where every replica is reachable from outside the\ncluster, for example the public side of a NAT or firewall. The operator adds each entry to every replica\nin status.endpoints and advertises it to peers. If an entry has the same address as a load balancer, the\nport of the entry replaces the port of the load balancer. An address can appear in only one entry. Write\neach entry as an IP address and port, for example 203.0.113.1:41641. Put IPv6 addresses in brackets, for\nexample [2001:db8::1]:41641.";
+          type = types.nullOr (types.listOf types.str);
+        };
         "tags" = mkOption {
-          description = "Tags that the Tailscale node will be tagged with.\nDefaults to [tag:k8s].\nTo autoapprove the device defined by a PeerRelay,\nyou can configure Tailscale ACLs to give these tags the necessary\npermissions.\nSee https://tailscale.com/kb/1337/acl-syntax#autoapprovers.\nIf you specify custom tags here, you must also make the operator an owner of these tags.\nSee  https://tailscale.com/kb/1236/kubernetes-operator/#setting-up-the-kubernetes-operator.\nTags cannot be changed once a PeerRelay node has been created.\nTag values must be in form ^tag:[a-zA-Z][a-zA-Z0-9-]*$.";
+          description = "Tags to apply to each peer relay device. Defaults to [tag:k8s]. If you set custom tags, the operator must\nbe an owner of each tag. You cannot change the tags after the operator creates the device. Each tag must\nmatch ^tag:[a-zA-Z][a-zA-Z0-9-]*$. See https://tailscale.com/docs/kubernetes-operator/peer-relay.";
           type = types.nullOr (types.listOf types.str);
         };
         "tailnet" = mkOption {
-          description = "Tailnet specifies the tailnet this PeerRelay should join. If blank, the default tailnet is used. When set, this\nname must match that of a valid Tailnet resource. This field is immutable and cannot be changed once set.";
+          description = "Tailnet is the name of the Tailnet resource for the tailnet this PeerRelay joins. If unset, the operator\nuses the default tailnet. You cannot change this field after you set it.";
           type = types.nullOr types.str;
         };
       };
@@ -1617,6 +1652,7 @@ let
         "proxyClass" = mkOverride 1002 null;
         "replicas" = mkOverride 1002 null;
         "service" = mkOverride 1002 null;
+        "staticEndpoints" = mkOverride 1002 null;
         "tags" = mkOverride 1002 null;
         "tailnet" = mkOverride 1002 null;
       };
@@ -1626,7 +1662,7 @@ let
 
       options = {
         "elasticIPs" = mkOption {
-          description = "ElasticIPs pins each replica to a specific AWS EIP allocation and subnet. Only meaningful when Network Load\nBalancers are provisioned by the AWS Load Balancer Controller. ElasticIPs supplies one allocation-subnet pair\nper replica: replica N uses ElasticIPs[N]. The list must be at least as long as spec.replicas so every replica\nhas a distinct EIP; extra entries are permitted so that scale-up doesn't immediately trip validation.\n\nPinning a subnet enables only that subnet's availability zone on the replica's load balancer, and a Network\nLoad Balancer only forwards to targets in an enabled zone. Nothing constrains the scheduler to place the\nreplica's pod in that zone, so a pod scheduled elsewhere, including after a reschedule, becomes unreachable\non its Elastic IP while still appearing healthy.\n\nEvery replica of a PeerRelay shares one pod template, so a ProxyClass referenced by spec.proxyClass can\nconfine the pods to a zone but cannot place different replicas in different zones. To use this field\nsafely, name subnets in a single availability zone and pin the pods to that same zone with a ProxyClass\nsetting spec.statefulSet.pod.nodeSelector to topology.kubernetes.io/zone. Note that this trades the zone\nredundancy that running several replicas would otherwise buy. Spreading replicas across zones with their\nown Elastic IPs needs a per-replica scheduling constraint that neither PeerRelay nor ProxyClass can\ncurrently express.\n\nWhen set, the reconciler stamps\nservice.beta.kubernetes.io/aws-load-balancer-eip-allocations and\nservice.beta.kubernetes.io/aws-load-balancer-subnets on each per-replica Service, overriding any values in\nspec.service.annotations.";
+          description = "ElasticIPs lists one Elastic IP allocation and subnet for each replica. Replica N uses entry N. The list\nmust have at least spec.replicas entries. Extra entries are allowed so that a scale-up does not fail\nvalidation.\n\nA load balancer only forwards to pods in the availability zone of its subnet. A pod scheduled into\nanother zone, for example after a reschedule, is unreachable on its Elastic IP but still appears healthy.\nTo prevent this, use subnets in one zone. Then pin the pods to that zone with a ProxyClass that sets\nspec.statefulSet.pod.nodeSelector to topology.kubernetes.io/zone. A ProxyClass applies to every replica,\nso this removes the zone redundancy of multiple replicas.\n\nThese values override the service.beta.kubernetes.io/aws-load-balancer-eip-allocations and\nservice.beta.kubernetes.io/aws-load-balancer-subnets annotations in spec.service.annotations.";
           type = types.listOf (submoduleOf "tailscale.com.v1alpha1.PeerRelaySpecAwsElasticIPs");
         };
       };
@@ -1638,11 +1674,11 @@ let
 
       options = {
         "allocationID" = mkOption {
-          description = "AllocationID is the AWS EIP allocation ID (e.g. eipalloc-0123abcd) whose public IP this replica is reachable\non. Stamped as service.beta.kubernetes.io/aws-load-balancer-eip-allocations on the replica's Service.";
+          description = "AllocationID is the AWS Elastic IP allocation ID for this replica, for example eipalloc-0123abcd. The\noperator sets it as the service.beta.kubernetes.io/aws-load-balancer-eip-allocations annotation on the\nService of the replica.";
           type = types.str;
         };
         "subnetID" = mkOption {
-          description = "SubnetID is the AWS subnet the replica's load balancer is provisioned in (e.g. subnet-0123abcd). It must be\na public subnet, and no two replicas may name subnets in the same availability zone, since a load balancer\naccepts only one Elastic IP per zone. A standard VPC Elastic IP is regional rather than zonal, so it takes\nthe zone of whichever subnet it is paired with here. Stamped as\nservice.beta.kubernetes.io/aws-load-balancer-subnets on the replica's Service.";
+          description = "SubnetID is the public AWS subnet for the load balancer of this replica, for example subnet-0123abcd. The\nElastic IP takes the availability zone of this subnet. The operator sets it as the\nservice.beta.kubernetes.io/aws-load-balancer-subnets annotation on the Service of the replica.";
           type = types.str;
         };
       };
@@ -1654,13 +1690,41 @@ let
 
       options = {
         "annotations" = mkOption {
-          description = "Annotations to apply to the LoadBalancer service. Any annotations that conflict with those used by known\ncloud providers to ensure IP addresses rather than DNS names are ignored.";
+          description = "Annotations to apply to the LoadBalancer Service. The operator sets some cloud provider annotations so\nthat the Service gets a public IP address. These annotations override any conflicting value set here.\n\nThe operator sets service.beta.kubernetes.io/aws-load-balancer-ip-address-type to ipv4 unless it is set\nhere. Set it to dualstack on an IPv6 EKS cluster. When it is dualstack, the operator also sets\nservice.beta.kubernetes.io/aws-load-balancer-enable-prefix-for-ipv6-source-nat to on unless it is set here.";
           type = types.nullOr (types.attrsOf types.str);
+        };
+        "ipFamilies" = mkOption {
+          description = "IPFamilies sets spec.ipFamilies on each LoadBalancer Service. If unset, the cluster default applies. The\nvalue must agree with IPFamilyPolicy.";
+          type = types.nullOr (
+            types.listOf (
+              types.enum [
+                "IPv4"
+                "IPv6"
+              ]
+            )
+          );
+        };
+        "ipFamilyPolicy" = mkOption {
+          description = "IPFamilyPolicy sets spec.ipFamilyPolicy on each LoadBalancer Service. If unset, the cluster default\napplies. Set RequireDualStack on a dual-stack cluster to get a load balancer with both IPv4 and IPv6\naddresses. On EKS, use the service.beta.kubernetes.io/aws-load-balancer-ip-address-type annotation\ninstead.";
+          type = types.nullOr (
+            types.enum [
+              "SingleStack"
+              "PreferDualStack"
+              "RequireDualStack"
+            ]
+          );
+        };
+        "port" = mkOption {
+          description = "Port is the UDP port that each replica listens on and that its LoadBalancer Service exposes. The two\nports are always equal because the relay advertises address:port to peers. Changing the port briefly\ninterrupts relay traffic while the load balancer updates. Defaults to 41641.";
+          type = types.nullOr (types.withMaximum 65535 (types.withMinimum 1 types.int));
         };
       };
 
       config = {
         "annotations" = mkOverride 1002 null;
+        "ipFamilies" = mkOverride 1002 null;
+        "ipFamilyPolicy" = mkOverride 1002 null;
+        "port" = mkOverride 1002 null;
       };
 
     };
@@ -1672,7 +1736,7 @@ let
           type = types.nullOr (types.listOf (submoduleOf "tailscale.com.v1alpha1.PeerRelayStatusConditions"));
         };
         "endpoints" = mkOption {
-          description = "Endpoints lists the public address:port pairs each peer relay replica is reachable on. Entries appear as the\nunderlying cloud provisions each Service. A replica has one entry per address its LoadBalancer Service was\ngiven, which is usually one, but a load balancer spanning several availability zones has an address in each\nand every one of them is listed.";
+          description = "Endpoints lists the public address:port pairs where each replica is reachable. The operator adds entries\nas the cloud provisions each Service. A replica has one entry for each address of its load balancer. A\nload balancer has more than one address when it spans several availability zones or both address\nfamilies. Every replica also has one entry for each entry in spec.staticEndpoints.";
           type = types.nullOr (types.listOf (submoduleOf "tailscale.com.v1alpha1.PeerRelayStatusEndpoints"));
         };
       };
@@ -1725,7 +1789,7 @@ let
 
       options = {
         "address" = mkOption {
-          description = "Address is the public IP or hostname the cloud has allocated for this replica's LoadBalancer Service.\nPeers reach this relay by connecting to Address:Port over UDP.";
+          description = "Address is a public IP address of the load balancer for this replica, or an address from\nspec.staticEndpoints. Peers connect to Address:Port over UDP.";
           type = types.str;
         };
         "port" = mkOption {
@@ -1816,7 +1880,7 @@ let
           type = types.bool;
         };
         "serviceMonitor" = mkOption {
-          description = "Enable to create a Prometheus ServiceMonitor for scraping the proxy's Tailscale metrics.\nThe ServiceMonitor will select the metrics Service that gets created when metrics are enabled.\nThe ingested metrics for each Service monitor will have labels to identify the proxy:\nts_proxy_type: ingress_service|ingress_resource|connector|proxygroup\nts_proxy_parent_name: name of the parent resource (i.e name of the Connector, Tailscale Ingress, Tailscale Service or ProxyGroup)\nts_proxy_parent_namespace: namespace of the parent resource (if the parent resource is not cluster scoped)\njob: ts_<proxy type>_[<parent namespace>]_<parent_name>";
+          description = "Enable to create a Prometheus ServiceMonitor for scraping the proxy's Tailscale metrics.\nThe ServiceMonitor will select the metrics Service that gets created when metrics are enabled.\nThe ingested metrics for each Service monitor will have labels to identify the proxy:\nts_proxy_type: ingress_service|ingress_resource|connector|proxygroup|peerrelay\nts_proxy_parent_name: name of the parent resource (i.e name of the Connector, Tailscale Ingress, Tailscale Service, ProxyGroup or PeerRelay)\nts_proxy_parent_namespace: namespace of the parent resource (if the parent resource is not cluster scoped)\njob: ts_<proxy type>_[<parent namespace>]_<parent_name>";
           type = types.nullOr (submoduleOf "tailscale.com.v1alpha1.ProxyClassSpecMetricsServiceMonitor");
         };
       };
@@ -2936,7 +3000,7 @@ let
           type = types.nullOr types.int;
         };
         "seLinuxChangePolicy" = mkOption {
-          description = "seLinuxChangePolicy defines how the container's SELinux label is applied to all volumes used by the Pod.\nIt has no effect on nodes that do not support SELinux or to volumes does not support SELinux.\nValid values are \"MountOption\" and \"Recursive\".\n\n\"Recursive\" means relabeling of all files on all Pod volumes by the container runtime.\nThis may be slow for large volumes, but allows mixing privileged and unprivileged Pods sharing the same volume on the same node.\n\n\"MountOption\" mounts all eligible Pod volumes with `-o context` mount option.\nThis requires all Pods that share the same volume to use the same SELinux label.\nIt is not possible to share the same volume among privileged and unprivileged Pods.\nEligible volumes are in-tree FibreChannel and iSCSI volumes, and all CSI volumes\nwhose CSI driver announces SELinux support by setting spec.seLinuxMount: true in their\nCSIDriver instance. Other volumes are always re-labelled recursively.\n\"MountOption\" value is allowed only when SELinuxMount feature gate is enabled.\n\nIf not specified and SELinuxMount feature gate is enabled, \"MountOption\" is used.\nIf not specified and SELinuxMount feature gate is disabled, \"MountOption\" is used for ReadWriteOncePod volumes\nand \"Recursive\" for all other volumes.\n\nThis field affects only Pods that have SELinux label set, either in PodSecurityContext or in SecurityContext of all containers.\n\nAll Pods that use the same volume should use the same seLinuxChangePolicy, otherwise some pods can get stuck in ContainerCreating state.\nNote that this field cannot be set when spec.os.name is windows.";
+          description = "seLinuxChangePolicy defines how the container's SELinux label is applied to all volumes used by the Pod.\nIt has no effect on nodes that do not support SELinux or to volumes does not support SELinux.\nValid values are \"MountOption\" and \"Recursive\".\n\n\"Recursive\" means relabeling of all files on all Pod volumes by the container runtime.\nThis may be slow for large volumes, but allows mixing privileged and unprivileged Pods sharing the same volume on the same node.\n\n\"MountOption\" mounts all eligible Pod volumes with `-o context` mount option.\nThis requires all Pods that share the same volume to use the same SELinux label.\nIt is not possible to share the same volume among privileged and unprivileged Pods.\nEligible volumes are in-tree FibreChannel and iSCSI volumes, and all CSI volumes\nwhose CSI driver announces SELinux support by setting spec.seLinuxMount: true in their\nCSIDriver instance. Other volumes are always re-labelled recursively.\n\nIf not specified, \"MountOption\" is used.\n\nThis field affects only Pods that have SELinux label set, either in PodSecurityContext or in SecurityContext of all containers.\n\nAll Pods that use the same volume should use the same seLinuxChangePolicy, otherwise some pods can get stuck in ContainerCreating state.\nNote that this field cannot be set when spec.os.name is windows.";
           type = types.nullOr types.str;
         };
         "seLinuxOptions" = mkOption {
@@ -3137,6 +3201,18 @@ let
             ]
           );
         };
+        "livenessProbe" = mkOption {
+          description = "Liveness probe against the proxy's /livez endpoint, which fails only when\ntailscaled stops responding, not when the tailnet is unreachable. Off\nunless set; {} runs it with the default timing. Older proxy images don't\nserve /livez and fail the probe. Only used by ProxyGroups.";
+          type = types.nullOr (
+            submoduleOf "tailscale.com.v1alpha1.ProxyClassSpecStatefulSetPodTailscaleContainerLivenessProbe"
+          );
+        };
+        "readinessProbe" = mkOption {
+          description = "Readiness probe against the proxy's /readyz endpoint, which passes once\nthe proxy has a tailnet IP address and, for proxies that serve Tailscale\nServices, has applied its serve config and has a TLS cert for each\nHTTPS-only Tailscale Service. Off unless set; {} runs it with the default\ntiming. Older proxy images don't serve /readyz and fail the probe.\nOnly used by ProxyGroups. On kube-apiserver ProxyGroups it only waits\nfor the tailnet IP address.";
+          type = types.nullOr (
+            submoduleOf "tailscale.com.v1alpha1.ProxyClassSpecStatefulSetPodTailscaleContainerReadinessProbe"
+          );
+        };
         "resources" = mkOption {
           description = "Container resource requirements.\nBy default Tailscale Kubernetes operator does not apply any resource\nrequirements. The amount of resources required wil depend on the\namount of resources the operator needs to parse, usage patterns and\ncluster size.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#resources";
           type = types.nullOr (
@@ -3156,6 +3232,8 @@ let
         "env" = mkOverride 1002 null;
         "image" = mkOverride 1002 null;
         "imagePullPolicy" = mkOverride 1002 null;
+        "livenessProbe" = mkOverride 1002 null;
+        "readinessProbe" = mkOverride 1002 null;
         "resources" = mkOverride 1002 null;
         "securityContext" = mkOverride 1002 null;
       };
@@ -3190,6 +3268,64 @@ let
 
       config = {
         "value" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.ProxyClassSpecStatefulSetPodTailscaleContainerLivenessProbe" = {
+
+      options = {
+        "failureThreshold" = mkOption {
+          description = "Minimum consecutive failures for the probe to be considered failed after\nhaving succeeded.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+        "initialDelaySeconds" = mkOption {
+          description = "Number of seconds after the container has started before the probe is\ninitiated.";
+          type = types.nullOr (types.withMinimum 0 types.int);
+        };
+        "periodSeconds" = mkOption {
+          description = "How often, in seconds, to perform the probe.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+        "timeoutSeconds" = mkOption {
+          description = "Number of seconds after which the probe times out. Defaults to 5 for\nlivenessProbe and 1 for readinessProbe.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+      };
+
+      config = {
+        "failureThreshold" = mkOverride 1002 null;
+        "initialDelaySeconds" = mkOverride 1002 null;
+        "periodSeconds" = mkOverride 1002 null;
+        "timeoutSeconds" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.ProxyClassSpecStatefulSetPodTailscaleContainerReadinessProbe" = {
+
+      options = {
+        "failureThreshold" = mkOption {
+          description = "Minimum consecutive failures for the probe to be considered failed after\nhaving succeeded.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+        "initialDelaySeconds" = mkOption {
+          description = "Number of seconds after the container has started before the probe is\ninitiated.";
+          type = types.nullOr (types.withMinimum 0 types.int);
+        };
+        "periodSeconds" = mkOption {
+          description = "How often, in seconds, to perform the probe.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+        "timeoutSeconds" = mkOption {
+          description = "Number of seconds after which the probe times out. Defaults to 5 for\nlivenessProbe and 1 for readinessProbe.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+      };
+
+      config = {
+        "failureThreshold" = mkOverride 1002 null;
+        "initialDelaySeconds" = mkOverride 1002 null;
+        "periodSeconds" = mkOverride 1002 null;
+        "timeoutSeconds" = mkOverride 1002 null;
       };
 
     };
@@ -3265,7 +3401,7 @@ let
           type = types.nullOr types.bool;
         };
         "procMount" = mkOption {
-          description = "procMount denotes the type of proc mount to use for the containers.\nThe default value is Default which uses the container runtime defaults for\nreadonly paths and masked paths.\nThis requires the ProcMountType feature flag to be enabled.\nNote that this field cannot be set when spec.os.name is windows.";
+          description = "procMount denotes the type of proc mount to use for the containers.\nThe default value is Default which uses the container runtime defaults for\nreadonly paths and masked paths.\nNote that this field cannot be set when spec.os.name is windows.";
           type = types.nullOr types.str;
         };
         "readOnlyRootFilesystem" = mkOption {
@@ -3471,6 +3607,18 @@ let
             ]
           );
         };
+        "livenessProbe" = mkOption {
+          description = "Liveness probe against the proxy's /livez endpoint, which fails only when\ntailscaled stops responding, not when the tailnet is unreachable. Off\nunless set; {} runs it with the default timing. Older proxy images don't\nserve /livez and fail the probe. Only used by ProxyGroups.";
+          type = types.nullOr (
+            submoduleOf "tailscale.com.v1alpha1.ProxyClassSpecStatefulSetPodTailscaleInitContainerLivenessProbe"
+          );
+        };
+        "readinessProbe" = mkOption {
+          description = "Readiness probe against the proxy's /readyz endpoint, which passes once\nthe proxy has a tailnet IP address and, for proxies that serve Tailscale\nServices, has applied its serve config and has a TLS cert for each\nHTTPS-only Tailscale Service. Off unless set; {} runs it with the default\ntiming. Older proxy images don't serve /readyz and fail the probe.\nOnly used by ProxyGroups. On kube-apiserver ProxyGroups it only waits\nfor the tailnet IP address.";
+          type = types.nullOr (
+            submoduleOf "tailscale.com.v1alpha1.ProxyClassSpecStatefulSetPodTailscaleInitContainerReadinessProbe"
+          );
+        };
         "resources" = mkOption {
           description = "Container resource requirements.\nBy default Tailscale Kubernetes operator does not apply any resource\nrequirements. The amount of resources required wil depend on the\namount of resources the operator needs to parse, usage patterns and\ncluster size.\nhttps://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#resources";
           type = types.nullOr (
@@ -3490,6 +3638,8 @@ let
         "env" = mkOverride 1002 null;
         "image" = mkOverride 1002 null;
         "imagePullPolicy" = mkOverride 1002 null;
+        "livenessProbe" = mkOverride 1002 null;
+        "readinessProbe" = mkOverride 1002 null;
         "resources" = mkOverride 1002 null;
         "securityContext" = mkOverride 1002 null;
       };
@@ -3524,6 +3674,64 @@ let
 
       config = {
         "value" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.ProxyClassSpecStatefulSetPodTailscaleInitContainerLivenessProbe" = {
+
+      options = {
+        "failureThreshold" = mkOption {
+          description = "Minimum consecutive failures for the probe to be considered failed after\nhaving succeeded.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+        "initialDelaySeconds" = mkOption {
+          description = "Number of seconds after the container has started before the probe is\ninitiated.";
+          type = types.nullOr (types.withMinimum 0 types.int);
+        };
+        "periodSeconds" = mkOption {
+          description = "How often, in seconds, to perform the probe.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+        "timeoutSeconds" = mkOption {
+          description = "Number of seconds after which the probe times out. Defaults to 5 for\nlivenessProbe and 1 for readinessProbe.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+      };
+
+      config = {
+        "failureThreshold" = mkOverride 1002 null;
+        "initialDelaySeconds" = mkOverride 1002 null;
+        "periodSeconds" = mkOverride 1002 null;
+        "timeoutSeconds" = mkOverride 1002 null;
+      };
+
+    };
+    "tailscale.com.v1alpha1.ProxyClassSpecStatefulSetPodTailscaleInitContainerReadinessProbe" = {
+
+      options = {
+        "failureThreshold" = mkOption {
+          description = "Minimum consecutive failures for the probe to be considered failed after\nhaving succeeded.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+        "initialDelaySeconds" = mkOption {
+          description = "Number of seconds after the container has started before the probe is\ninitiated.";
+          type = types.nullOr (types.withMinimum 0 types.int);
+        };
+        "periodSeconds" = mkOption {
+          description = "How often, in seconds, to perform the probe.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+        "timeoutSeconds" = mkOption {
+          description = "Number of seconds after which the probe times out. Defaults to 5 for\nlivenessProbe and 1 for readinessProbe.";
+          type = types.nullOr (types.withMinimum 1 types.int);
+        };
+      };
+
+      config = {
+        "failureThreshold" = mkOverride 1002 null;
+        "initialDelaySeconds" = mkOverride 1002 null;
+        "periodSeconds" = mkOverride 1002 null;
+        "timeoutSeconds" = mkOverride 1002 null;
       };
 
     };
@@ -3599,7 +3807,7 @@ let
           type = types.nullOr types.bool;
         };
         "procMount" = mkOption {
-          description = "procMount denotes the type of proc mount to use for the containers.\nThe default value is Default which uses the container runtime defaults for\nreadonly paths and masked paths.\nThis requires the ProcMountType feature flag to be enabled.\nNote that this field cannot be set when spec.os.name is windows.";
+          description = "procMount denotes the type of proc mount to use for the containers.\nThe default value is Default which uses the container runtime defaults for\nreadonly paths and masked paths.\nNote that this field cannot be set when spec.os.name is windows.";
           type = types.nullOr types.str;
         };
         "readOnlyRootFilesystem" = mkOption {
@@ -3784,7 +3992,7 @@ let
           type = types.nullOr types.str;
         };
         "operator" = mkOption {
-          description = "Operator represents a key's relationship to the value.\nValid operators are Exists and Equal. Defaults to Equal.\nExists is equivalent to wildcard for value, so that a pod can\ntolerate all taints of a particular category.";
+          description = "Operator represents a key's relationship to the value.\nValid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.\nExists is equivalent to wildcard for value, so that a pod can\ntolerate all taints of a particular category.\nLt and Gt perform numeric comparisons (requires feature gate TaintTolerationComparisonOperators).";
           type = types.nullOr types.str;
         };
         "tolerationSeconds" = mkOption {
@@ -3922,7 +4130,7 @@ let
           );
         };
         "selector" = mkOption {
-          description = "A selector which will be used to select the node's that will have their `ExternalIP`'s advertised\nby the ProxyGroup as Static Endpoints.";
+          description = "A selector which will be used to select the node's that will have their `ExternalIP`'s advertised\nby the ProxyGroup or Connector as Static Endpoints.";
           type = types.nullOr (types.attrsOf types.str);
         };
       };
@@ -4064,7 +4272,7 @@ let
         };
         "metadata" = mkOption {
           description = "Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata";
-          type = globalSubmoduleOf "io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta";
+          type = types.nullOr (globalSubmoduleOf "io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta");
         };
         "spec" = mkOption {
           description = "Spec describes the desired state of the ProxyGroupPolicy.\nMore info:\nhttps://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status";
@@ -4079,6 +4287,7 @@ let
       config = {
         "apiVersion" = mkOverride 1002 null;
         "kind" = mkOverride 1002 null;
+        "metadata" = mkOverride 1002 null;
         "status" = mkOverride 1002 null;
       };
 
@@ -5484,7 +5693,7 @@ let
           type = types.nullOr types.bool;
         };
         "procMount" = mkOption {
-          description = "procMount denotes the type of proc mount to use for the containers.\nThe default value is Default which uses the container runtime defaults for\nreadonly paths and masked paths.\nThis requires the ProcMountType feature flag to be enabled.\nNote that this field cannot be set when spec.os.name is windows.";
+          description = "procMount denotes the type of proc mount to use for the containers.\nThe default value is Default which uses the container runtime defaults for\nreadonly paths and masked paths.\nNote that this field cannot be set when spec.os.name is windows.";
           type = types.nullOr types.str;
         };
         "readOnlyRootFilesystem" = mkOption {
@@ -5696,7 +5905,7 @@ let
           type = types.nullOr types.int;
         };
         "seLinuxChangePolicy" = mkOption {
-          description = "seLinuxChangePolicy defines how the container's SELinux label is applied to all volumes used by the Pod.\nIt has no effect on nodes that do not support SELinux or to volumes does not support SELinux.\nValid values are \"MountOption\" and \"Recursive\".\n\n\"Recursive\" means relabeling of all files on all Pod volumes by the container runtime.\nThis may be slow for large volumes, but allows mixing privileged and unprivileged Pods sharing the same volume on the same node.\n\n\"MountOption\" mounts all eligible Pod volumes with `-o context` mount option.\nThis requires all Pods that share the same volume to use the same SELinux label.\nIt is not possible to share the same volume among privileged and unprivileged Pods.\nEligible volumes are in-tree FibreChannel and iSCSI volumes, and all CSI volumes\nwhose CSI driver announces SELinux support by setting spec.seLinuxMount: true in their\nCSIDriver instance. Other volumes are always re-labelled recursively.\n\"MountOption\" value is allowed only when SELinuxMount feature gate is enabled.\n\nIf not specified and SELinuxMount feature gate is enabled, \"MountOption\" is used.\nIf not specified and SELinuxMount feature gate is disabled, \"MountOption\" is used for ReadWriteOncePod volumes\nand \"Recursive\" for all other volumes.\n\nThis field affects only Pods that have SELinux label set, either in PodSecurityContext or in SecurityContext of all containers.\n\nAll Pods that use the same volume should use the same seLinuxChangePolicy, otherwise some pods can get stuck in ContainerCreating state.\nNote that this field cannot be set when spec.os.name is windows.";
+          description = "seLinuxChangePolicy defines how the container's SELinux label is applied to all volumes used by the Pod.\nIt has no effect on nodes that do not support SELinux or to volumes does not support SELinux.\nValid values are \"MountOption\" and \"Recursive\".\n\n\"Recursive\" means relabeling of all files on all Pod volumes by the container runtime.\nThis may be slow for large volumes, but allows mixing privileged and unprivileged Pods sharing the same volume on the same node.\n\n\"MountOption\" mounts all eligible Pod volumes with `-o context` mount option.\nThis requires all Pods that share the same volume to use the same SELinux label.\nIt is not possible to share the same volume among privileged and unprivileged Pods.\nEligible volumes are in-tree FibreChannel and iSCSI volumes, and all CSI volumes\nwhose CSI driver announces SELinux support by setting spec.seLinuxMount: true in their\nCSIDriver instance. Other volumes are always re-labelled recursively.\n\nIf not specified, \"MountOption\" is used.\n\nThis field affects only Pods that have SELinux label set, either in PodSecurityContext or in SecurityContext of all containers.\n\nAll Pods that use the same volume should use the same seLinuxChangePolicy, otherwise some pods can get stuck in ContainerCreating state.\nNote that this field cannot be set when spec.os.name is windows.";
           type = types.nullOr types.str;
         };
         "seLinuxOptions" = mkOption {
@@ -5895,7 +6104,7 @@ let
           type = types.nullOr types.str;
         };
         "operator" = mkOption {
-          description = "Operator represents a key's relationship to the value.\nValid operators are Exists and Equal. Defaults to Equal.\nExists is equivalent to wildcard for value, so that a pod can\ntolerate all taints of a particular category.";
+          description = "Operator represents a key's relationship to the value.\nValid operators are Exists, Equal, Lt, and Gt. Defaults to Equal.\nExists is equivalent to wildcard for value, so that a pod can\ntolerate all taints of a particular category.\nLt and Gt perform numeric comparisons (requires feature gate TaintTolerationComparisonOperators).";
           type = types.nullOr types.str;
         };
         "tolerationSeconds" = mkOption {
@@ -6076,7 +6285,7 @@ let
         };
         "metadata" = mkOption {
           description = "Standard object's metadata. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#metadata";
-          type = globalSubmoduleOf "io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta";
+          type = types.nullOr (globalSubmoduleOf "io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta");
         };
         "spec" = mkOption {
           description = "Spec describes the desired state of the Tailnet.\nMore info:\nhttps://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status";
@@ -6091,6 +6300,7 @@ let
       config = {
         "apiVersion" = mkOverride 1002 null;
         "kind" = mkOverride 1002 null;
+        "metadata" = mkOverride 1002 null;
         "status" = mkOverride 1002 null;
       };
 
@@ -6193,7 +6403,7 @@ in
         default = { };
       };
       "tailscale.com"."v1alpha1"."DNSConfig" = mkOption {
-        description = "DNSConfig can be deployed to cluster to make a subset of Tailscale MagicDNS\nnames resolvable by cluster workloads. Use this if: A) you need to refer to\ntailnet services, exposed to cluster via Tailscale Kubernetes operator egress\nproxies by the MagicDNS names of those tailnet services (usually because the\nservices run over HTTPS)\nB) you have exposed a cluster workload to the tailnet using Tailscale Ingress\nand you also want to refer to the workload from within the cluster over the\nIngress's MagicDNS name (usually because you have some callback component\nthat needs to use the same URL as that used by a non-cluster client on\ntailnet).\nWhen a DNSConfig is applied to a cluster, Tailscale Kubernetes operator will\ndeploy a nameserver for ts.net DNS names and automatically populate it with records\nfor any Tailscale egress or Ingress proxies deployed to that cluster.\nCurrently you must manually update your cluster DNS configuration to add the\nIP address of the deployed nameserver as a ts.net stub nameserver.\nInstructions for how to do it:\nhttps://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/#configuration-of-stub-domain-and-upstream-nameserver-using-coredns (for CoreDNS),\nhttps://cloud.google.com/kubernetes-engine/docs/how-to/kube-dns (for kube-dns).\nTailscale Kubernetes operator will write the address of a Service fronting\nthe nameserver to dsnconfig.status.nameserver.ip.\nDNSConfig is a singleton - you must not create more than one.\nNB: if you want cluster workloads to be able to refer to Tailscale Ingress\nusing its MagicDNS name, you must also annotate the Ingress resource with\ntailscale.com/experimental-forward-cluster-traffic-via-ingress annotation to\nensure that the proxy created for the Ingress listens on its Pod IP address.";
+        description = "DNSConfig can be deployed to cluster to make a subset of Tailscale MagicDNS\nnames resolvable by cluster workloads. Use this if: A) you need to refer to\ntailnet services, exposed to cluster via Tailscale Kubernetes operator egress\nproxies by the MagicDNS names of those tailnet services (usually because the\nservices run over HTTPS)\nB) you have exposed a cluster workload to the tailnet using Tailscale Ingress\nand you also want to refer to the workload from within the cluster over the\nIngress's MagicDNS name (usually because you have some callback component\nthat needs to use the same URL as that used by a non-cluster client on\ntailnet).\nWhen a DNSConfig is applied to a cluster, Tailscale Kubernetes operator will\ndeploy a nameserver for ts.net DNS names and automatically populate it with records\nfor any Tailscale egress or Ingress proxies deployed to that cluster.\nCurrently you must manually update your cluster DNS configuration to add the\nIP address of the deployed nameserver as a ts.net stub nameserver.\nInstructions for how to do it:\nhttps://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/#configuration-of-stub-domain-and-upstream-nameserver-using-coredns (for CoreDNS),\nhttps://cloud.google.com/kubernetes-engine/docs/how-to/kube-dns (for kube-dns).\nTailscale Kubernetes operator will write the address of a Service fronting\nthe nameserver to dsnconfig.status.nameserver.ip.\nDNSConfig is a singleton - you must not create more than one.\nNB: if you want cluster workloads to be able to refer to Tailscale Ingress\nusing its MagicDNS name, you must also annotate the Ingress resource with\ntailscale.com/experimental-forward-cluster-traffic-via-ingress annotation to\nensure that the proxy created for the Ingress is available via its Pod IP\naddress. The annotation installs rules that DNAT traffic sent to the proxy's\nPod IP to its Tailscale IP, and allows the Serve listener on that Tailscale IP\nto accept packets arriving through the Pod interface. Traffic accepted via this\npath does not traverse the Tailscale tunnel and is not affected by tailnet\nACLs. Restrict access using Kubernetes network policy.";
         type = types.attrsOf (
           submoduleForDefinition "tailscale.com.v1alpha1.DNSConfig" "dnsconfigs" "DNSConfig" "tailscale.com"
             "v1alpha1"
@@ -6264,7 +6474,7 @@ in
         default = { };
       };
       "dnsConfigs" = mkOption {
-        description = "DNSConfig can be deployed to cluster to make a subset of Tailscale MagicDNS\nnames resolvable by cluster workloads. Use this if: A) you need to refer to\ntailnet services, exposed to cluster via Tailscale Kubernetes operator egress\nproxies by the MagicDNS names of those tailnet services (usually because the\nservices run over HTTPS)\nB) you have exposed a cluster workload to the tailnet using Tailscale Ingress\nand you also want to refer to the workload from within the cluster over the\nIngress's MagicDNS name (usually because you have some callback component\nthat needs to use the same URL as that used by a non-cluster client on\ntailnet).\nWhen a DNSConfig is applied to a cluster, Tailscale Kubernetes operator will\ndeploy a nameserver for ts.net DNS names and automatically populate it with records\nfor any Tailscale egress or Ingress proxies deployed to that cluster.\nCurrently you must manually update your cluster DNS configuration to add the\nIP address of the deployed nameserver as a ts.net stub nameserver.\nInstructions for how to do it:\nhttps://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/#configuration-of-stub-domain-and-upstream-nameserver-using-coredns (for CoreDNS),\nhttps://cloud.google.com/kubernetes-engine/docs/how-to/kube-dns (for kube-dns).\nTailscale Kubernetes operator will write the address of a Service fronting\nthe nameserver to dsnconfig.status.nameserver.ip.\nDNSConfig is a singleton - you must not create more than one.\nNB: if you want cluster workloads to be able to refer to Tailscale Ingress\nusing its MagicDNS name, you must also annotate the Ingress resource with\ntailscale.com/experimental-forward-cluster-traffic-via-ingress annotation to\nensure that the proxy created for the Ingress listens on its Pod IP address.";
+        description = "DNSConfig can be deployed to cluster to make a subset of Tailscale MagicDNS\nnames resolvable by cluster workloads. Use this if: A) you need to refer to\ntailnet services, exposed to cluster via Tailscale Kubernetes operator egress\nproxies by the MagicDNS names of those tailnet services (usually because the\nservices run over HTTPS)\nB) you have exposed a cluster workload to the tailnet using Tailscale Ingress\nand you also want to refer to the workload from within the cluster over the\nIngress's MagicDNS name (usually because you have some callback component\nthat needs to use the same URL as that used by a non-cluster client on\ntailnet).\nWhen a DNSConfig is applied to a cluster, Tailscale Kubernetes operator will\ndeploy a nameserver for ts.net DNS names and automatically populate it with records\nfor any Tailscale egress or Ingress proxies deployed to that cluster.\nCurrently you must manually update your cluster DNS configuration to add the\nIP address of the deployed nameserver as a ts.net stub nameserver.\nInstructions for how to do it:\nhttps://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/#configuration-of-stub-domain-and-upstream-nameserver-using-coredns (for CoreDNS),\nhttps://cloud.google.com/kubernetes-engine/docs/how-to/kube-dns (for kube-dns).\nTailscale Kubernetes operator will write the address of a Service fronting\nthe nameserver to dsnconfig.status.nameserver.ip.\nDNSConfig is a singleton - you must not create more than one.\nNB: if you want cluster workloads to be able to refer to Tailscale Ingress\nusing its MagicDNS name, you must also annotate the Ingress resource with\ntailscale.com/experimental-forward-cluster-traffic-via-ingress annotation to\nensure that the proxy created for the Ingress is available via its Pod IP\naddress. The annotation installs rules that DNAT traffic sent to the proxy's\nPod IP to its Tailscale IP, and allows the Serve listener on that Tailscale IP\nto accept packets arriving through the Pod interface. Traffic accepted via this\npath does not traverse the Tailscale tunnel and is not affected by tailnet\nACLs. Restrict access using Kubernetes network policy.";
         type = types.attrsOf (
           submoduleForDefinition "tailscale.com.v1alpha1.DNSConfig" "dnsconfigs" "DNSConfig" "tailscale.com"
             "v1alpha1"

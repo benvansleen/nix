@@ -14,6 +14,10 @@
       ];
 
       config = {
+        # Nouveau faults in gp102_acr_wpr_patch on Linux 6.18.65.
+        # All display connectors on this laptop are driven by i915.
+        boot.blacklistedKernelModules = [ "nouveau" ];
+
         hardware.graphics = {
           enable = true;
           extraPackages = with pkgs; [

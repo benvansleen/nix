@@ -6,6 +6,7 @@
       config,
       lib,
       charts,
+      pkgs,
       ...
     }:
     {
@@ -16,6 +17,11 @@
       config =
         let
           cfg = config.modules.gateway;
+          gatewayApi = self.lib.gatewayApiSource pkgs charts.traefik.traefik;
+          # Follow upstream's experimental bundle, including the safe-upgrade policy.
+          bundle = pkgs.runCommand "gateway-api-experimental.yaml" { } ''
+            ${pkgs.kubectl}/bin/kubectl kustomize ${gatewayApi}/config/crd/experimental > "$out"
+          '';
           domain = "vansleen.dev";
           secretName = "gateway-vansleen-dev-tls";
         in
@@ -29,6 +35,7 @@
           applications.gateway = {
             namespace = "gateway";
             createNamespace = true;
+            yamls = [ (builtins.readFile bundle) ];
 
             helm.releases.traefik = {
               chart = charts.traefik.traefik;

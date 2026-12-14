@@ -4,6 +4,86 @@ let
   namespace = "dns";
   secret-name = "pihole-webpassword";
   dhcp = true;
+  pihole = self.lib.mkNixContainer {
+    name = "pihole";
+    package =
+      pkgs:
+      let
+        webroot = pkgs.runCommand "pihole-webroot" { } ''
+          mkdir -p "$out/admin"
+          cp -r ${pkgs.pihole-web}/share/. "$out/admin/"
+        '';
+      in
+      pkgs.writeShellApplication {
+        name = "pihole-server";
+        runtimeInputs = with pkgs; [
+          bash
+          coreutils
+          pkgs.pihole
+          pihole-ftl
+          util-linux
+        ];
+        text = /* sh */ ''
+          export TZDIR=${pkgs.tzdata}/share/zoneinfo
+          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+          export FTLCONF_webserver_paths_webroot=${webroot}
+          export FTLCONF_webserver_paths_webhome=/admin/
+          # Match the persisted database and lease ownership from the Pi-hole image.
+          mkdir -p /bin /var/log/pihole /run/pihole /tmp /var/www /etc/crontabs /etc/ssl/certs
+          ln -sf "$SSL_CERT_FILE" /etc/ssl/certs/ca-certificates.crt
+          ln -sf ${pkgs.bash}/bin/bash /bin/sh
+          ln -sf ${pkgs.bash}/bin/bash /bin/bash
+          ln -sfT ${webroot} /var/www/html
+          ln -sfT /run /var/run
+          printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'pihole:x:1000:1000:Pi-hole:/etc/pihole:/bin/sh' > /etc/passwd
+          printf '%s\n' 'root:x:0:' 'pihole:x:1000:' > /etc/group
+          chmod 1777 /tmp
+          chown 1000:1000 /var/log/pihole /run/pihole /run
+          if [ ! -s /etc/pihole/gravity.db ]; then
+            chown 1000:1000 /etc/pihole
+            setpriv --reuid=1000 --regid=1000 --clear-groups pihole updateGravity
+          fi
+          setpriv --reuid=1000 --regid=1000 --clear-groups bash -c 'cat > /etc/pihole/versions' <<'EOF'
+          CORE_VERSION=v${pkgs.pihole.version}
+          WEB_VERSION=v${pkgs.pihole-web.version}
+          FTL_VERSION=v${pkgs.pihole-ftl.version}
+          EOF
+          cat > /etc/crontabs/pihole <<'EOF'
+          45 3 * * 0 pihole updateGravity >/var/log/pihole/pihole_updateGravity.log 2>&1
+          0 0 * * * pihole flush once quiet
+          EOF
+          ${pkgs.busybox}/bin/crond -c /etc/crontabs
+          caps="+net_bind_service,+net_raw${pkgs.lib.optionalString dhcp ",+net_admin"}"
+          exec setpriv --reuid=1000 --regid=1000 --clear-groups \
+            --inh-caps="$caps" --ambient-caps="$caps" \
+            pihole-FTL no-daemon
+        '';
+      };
+  };
+  unbound = self.lib.mkNixContainer {
+    name = "unbound";
+    package =
+      pkgs:
+      pkgs.writeShellApplication {
+        name = "unbound-entrypoint";
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.unbound
+        ];
+        text = /* sh */ ''
+          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+          if [ ! -s /var/lib/unbound/root.key ]; then
+            install -m 0644 ${pkgs.dns-root-data}/root.key /var/lib/unbound/root.key
+          fi
+          unbound-anchor -a /var/lib/unbound/root.key || true
+          exec unbound -d -c /etc/unbound/unbound.conf
+        '';
+      };
+  };
+  exporter = self.lib.mkNixContainer {
+    name = "unbound-exporter";
+    package = pkgs: pkgs.prometheus-unbound-exporter;
+  };
   /*
     Pi-hole is the only DHCP authority for this LAN, but only for IPv4.
 
@@ -23,6 +103,11 @@ in
       ...
     }:
     {
+      imports = [
+        pihole.nixosModule
+        exporter.nixosModule
+        unbound.nixosModule
+      ];
       options.modules.k3s-pihole = with lib; {
         enable = mkEnableOption "k3s pihole prerequisites and secrets";
       };
@@ -80,7 +165,12 @@ in
     };
 
   flake.modules.kubernetes.pihole =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     {
       options.modules.pihole = with lib; {
         enable = mkEnableOption "pihole";
@@ -91,7 +181,7 @@ in
           cfg = config.modules.pihole;
           unbound-config = /* yaml */ ''
             server:
-              username: "" # for nix-built image
+              username: ""
               chroot: ""
               port: 15335
               interface: 127.0.0.1
@@ -128,7 +218,7 @@ in
               harden-large-queries: yes
               harden-referral-path: yes
               harden-algo-downgrade: yes
-              tls-cert-bundle: /etc/ssl/certs/ca-certificates.crt
+              tls-cert-bundle: ${self.nixosConfigurations.pi.pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
 
               # useful when debugging
               verbosity: 1
@@ -228,104 +318,105 @@ in
                     labels.app = "pihole";
                     annotations."checksum/unbound-config" = builtins.hashString "sha256" unbound-config;
                   };
-                  spec = {
-                    hostNetwork = true;
-                    dnsPolicy = "Default";
-                    nodeSelector."kubernetes.io/hostname" = "pi";
-                    containers = {
-                      pihole = {
-                        ## MUST pre-pull image before upgrading; otherwise will imagepull will fail
-                        ## due to dns outage. `ssh pi 'sudo k3s ctr images pull docker.io/pihole/pihole:<tag>'`
-                        image = "pihole/pihole:2026.07.2";
-                        securityContext.capabilities.add = lib.mkIf dhcp [ "NET_ADMIN" ];
-                        env = {
-                          TZ.value = "America/New_York";
-                          PIHOLE_INTERFACE.value = "end0";
-                          FTLCONF_database_MAXDBDAYS.value = "14";
-                          FTLCONF_dhcp_active.value = lib.mkIf dhcp "true";
-                          FTLCONF_dhcp_start.value = "192.168.1.10";
-                          FTLCONF_dhcp_end.value = "192.168.1.150";
-                          FTLCONF_dhcp_router.value = "192.168.1.1";
-                          FTLCONF_dhcp_netmask.value = "255.255.255.0";
-                          FTLCONF_dhcp_leaseTime.value = "24h";
-                          FTLCONF_dhcp_multiDNS.value = "false";
-                          FTLCONF_dhcp_logging.value = "true";
-                          FTLCONF_dns_upstreams.value = "127.0.0.1#15335";
-                          FTLCONF_dns_dnssec.value = "false"; # handled by unbound
-                          FTLCONF_dns_listeningMode.value = "all";
-                          FTLCONF_files_log_ftl.value = "/var/log/pihole/FTL.log";
-                          FTLCONF_files_log_dnsmasq.value = "/var/log/pihole/pihole.log";
-                          FTLCONF_files_log_webserver.value = "/var/log/pihole/webserver.log";
-                          FTLCONF_misc_nice.value = "-20";
-                          FTLCONF_webserver_port.value = "18080";
-                          FTLCONF_webserver_session_timeout.value = "${toString (14 * 24 * 60 * 60)}";
-                        };
-                        envFrom = [
-                          { secretRef.name = secret-name; }
-                        ];
-                        ports = {
-                          dns-tcp = {
-                            containerPort = 53;
-                            protocol = "TCP";
+                  spec = lib.mkMerge [
+                    (pihole.podSpec pkgs)
+                    (exporter.podSpec pkgs)
+                    (unbound.podSpec pkgs)
+                    {
+                      hostNetwork = true;
+                      automountServiceAccountToken = false;
+                      dnsPolicy = "Default";
+                      containers = {
+                        pihole = {
+                          securityContext.runAsUser = 0;
+                          securityContext.capabilities.add = lib.mkIf dhcp [ "NET_ADMIN" ];
+                          readinessProbe.tcpSocket.port = "dns-tcp";
+                          env = {
+                            TZ.value = "America/New_York";
+                            FTLCONF_dns_interface.value = "end0";
+                            FTLCONF_database_MAXDBDAYS.value = "14";
+                            FTLCONF_dhcp_active.value = lib.mkIf dhcp "true";
+                            FTLCONF_dhcp_start.value = "192.168.1.10";
+                            FTLCONF_dhcp_end.value = "192.168.1.150";
+                            FTLCONF_dhcp_router.value = "192.168.1.1";
+                            FTLCONF_dhcp_netmask.value = "255.255.255.0";
+                            FTLCONF_dhcp_leaseTime.value = "24h";
+                            FTLCONF_dhcp_multiDNS.value = "false";
+                            FTLCONF_dhcp_logging.value = "true";
+                            FTLCONF_dns_upstreams.value = "127.0.0.1#15335";
+                            FTLCONF_dns_dnssec.value = "false"; # handled by unbound
+                            FTLCONF_dns_listeningMode.value = "all";
+                            FTLCONF_files_log_ftl.value = "/var/log/pihole/FTL.log";
+                            FTLCONF_files_log_dnsmasq.value = "/var/log/pihole/pihole.log";
+                            FTLCONF_files_log_webserver.value = "/var/log/pihole/webserver.log";
+                            FTLCONF_misc_nice.value = "-20";
+                            FTLCONF_webserver_port.value = "18080";
+                            FTLCONF_webserver_session_timeout.value = "${toString (14 * 24 * 60 * 60)}";
                           };
-                          dns-udp = {
-                            containerPort = 53;
-                            protocol = "UDP";
+                          envFrom = [
+                            { secretRef.name = secret-name; }
+                          ];
+                          ports = {
+                            dns-tcp = {
+                              containerPort = 53;
+                              protocol = "TCP";
+                            };
+                            dns-udp = {
+                              containerPort = 53;
+                              protocol = "UDP";
+                            };
+                            dhcp-udp = lib.mkIf dhcp {
+                              containerPort = 67;
+                              protocol = "UDP";
+                            };
+                            http.containerPort = 18080;
                           };
-                          dhcp-udp = lib.mkIf dhcp {
-                            containerPort = 67;
-                            protocol = "UDP";
+                          volumeMounts = {
+                            "/etc/pihole".name = "pihole-etc";
+                            "/etc/dnsmasq.d".name = "dnsmasq";
                           };
-                          http.containerPort = 18080;
                         };
-                        volumeMounts = {
-                          "/etc/pihole".name = "pihole-etc";
-                          "/etc/dnsmasq.d".name = "dnsmasq";
-                        };
-                      };
-                      unbound = {
-                        ## if image not found, use `nix run .#update-unbound`
-                        image = "unbound:latest";
-                        imagePullPolicy = "IfNotPresent";
+                        unbound = {
+                          # The persistent DNSSEC trust anchor is owned by root.
+                          securityContext.runAsUser = 0;
 
-                        ports.unbound.containerPort = 15335;
-                        volumeMounts = {
-                          "/etc/unbound/unbound.conf" = {
-                            name = "unbound-conf";
-                            subPath = "unbound.conf";
+                          ports.unbound.containerPort = 15335;
+                          volumeMounts = {
+                            "/etc/unbound/unbound.conf" = {
+                              name = "unbound-conf";
+                              subPath = "unbound.conf";
+                            };
+                            "/var/lib/unbound".name = "unbound-state";
                           };
-                          "/var/lib/unbound".name = "unbound-state";
+                        };
+                        unbound-exporter = {
+                          args = [
+                            "-unbound.ca="
+                            "-unbound.cert="
+                            "-unbound.host=tcp://127.0.0.1:15336"
+                            "-unbound.key="
+                            "-web.listen-address=:9167"
+                          ];
+                          ports.metrics.containerPort = 9167;
                         };
                       };
-                      unbound-exporter = {
-                        image = "unbound-exporter:latest";
-                        imagePullPolicy = "IfNotPresent";
-                        args = [
-                          "-unbound.ca="
-                          "-unbound.cert="
-                          "-unbound.host=tcp://127.0.0.1:15336"
-                          "-unbound.key="
-                          "-web.listen-address=:9167"
-                        ];
-                        ports.metrics.containerPort = 9167;
+                      volumes = {
+                        pihole-etc.hostPath = {
+                          path = "/etc/pihole";
+                          type = "DirectoryOrCreate";
+                        };
+                        dnsmasq.hostPath = {
+                          path = "/etc/dnsmasq.d";
+                          type = "DirectoryOrCreate";
+                        };
+                        unbound-conf.configMap.name = "unbound-conf";
+                        unbound-state.hostPath = {
+                          path = "/var/lib/unbound";
+                          type = "DirectoryOrCreate";
+                        };
                       };
-                    };
-                    volumes = {
-                      pihole-etc.hostPath = {
-                        path = "/etc/pihole";
-                        type = "DirectoryOrCreate";
-                      };
-                      dnsmasq.hostPath = {
-                        path = "/etc/dnsmasq.d";
-                        type = "DirectoryOrCreate";
-                      };
-                      unbound-conf.configMap.name = "unbound-conf";
-                      unbound-state.hostPath = {
-                        path = "/var/lib/unbound";
-                        type = "DirectoryOrCreate";
-                      };
-                    };
-                  };
+                    }
+                  ];
                 };
               };
 
