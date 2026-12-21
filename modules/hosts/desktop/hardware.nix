@@ -48,6 +48,21 @@
           };
         };
 
+        # Render on the RX 7900 XT; both displays are wired to the Radeon 610M.
+        home-manager.sharedModules = [
+          {
+            xdg.configFile."uwsm/env-hyprland.d/10-gpu".text = /* sh */ ''
+              rx7900xt=/dev/dri/by-path/pci-0000:03:00.0-card
+              radeon610m=/dev/dri/by-path/pci-0000:18:00.0-card
+
+              if [ -c "$rx7900xt" ] && [ -c "$radeon610m" ]; then
+                export AQ_DRM_DEVICES="$(readlink -f "$rx7900xt"):$(readlink -f "$radeon610m")"
+              fi
+              unset rx7900xt radeon610m
+            '';
+          }
+        ];
+
         # Need to pull later checkout than latest release (0.9) for MSI
         # board support. To configure Thermalright fans, need to set
         # resizable addressable RGB zones to 8
