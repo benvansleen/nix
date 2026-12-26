@@ -28,6 +28,8 @@
         };
         powerManagement.powertop.enable = true;
         services = {
+          upower.enable = true;
+
           thermald.enable = true;
 
           ## disable default power management in favor of `auto-cpufreq`
