@@ -23,11 +23,12 @@
   flake.overlaid = {
     nixpkgs = {
       overlays = [
-        self.overlays.default
-        self.overlays.local
-        self.overlays.lib
         inputs.emacs-overlay.overlay
         inputs.opencode.overlays.default
+        self.overlays.lib
+        self.overlays.local
+        self.overlays.default
+        self.overlays.jailed
       ];
 
       config.allowUnfreePredicate =

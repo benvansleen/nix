@@ -612,6 +612,21 @@
         "type": "github"
       }
     },
+    "jail": {
+      "locked": {
+        "lastModified": 1797799096,
+        "narHash": "sha256-tXIEupsqU8WvrsqpSAULnq6Z+GT84kPxWXkGTBsoT2g=",
+        "owner": "~alexdavid",
+        "repo": "jail.nix",
+        "rev": "5e2e48e5217ded4e2ca139f9669731c391dabac6",
+        "type": "sourcehut"
+      },
+      "original": {
+        "owner": "~alexdavid",
+        "repo": "jail.nix",
+        "type": "sourcehut"
+      }
+    },
     "lanzaboote": {
       "inputs": {
         "crane": "crane_2",
@@ -1146,6 +1161,7 @@
         "hyprbar": "hyprbar",
         "impermanence": "impermanence",
         "import-tree": "import-tree",
+        "jail": "jail",
         "lanzaboote": "lanzaboote",
         "nix-index-database": "nix-index-database",
         "nixhelm": "nixhelm",

@@ -81,6 +81,7 @@
       };
     };
     import-tree.url = "github:denful/import-tree";
+    jail.url = "sourcehut:~alexdavid/jail.nix";
     lanzaboote = {
       url = "github:nix-community/lanzaboote";
       inputs = {

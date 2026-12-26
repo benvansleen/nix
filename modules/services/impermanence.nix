@@ -1,4 +1,4 @@
-{ inputs, ... }:
+{ inputs, self, ... }:
 
 {
   flake-file.inputs.impermanence = {
@@ -13,7 +13,10 @@
     modules.nixos.impermanence =
       { config, lib, ... }:
       {
-        imports = [ inputs.impermanence.nixosModules.impermanence ];
+        imports = with self.modules.nixos; [
+          inputs.impermanence.nixosModules.impermanence
+          jail-persist
+        ];
 
         options.persist = with lib; {
           enable = mkEnableOption "impermanence";
@@ -24,7 +27,12 @@
             description = "where to mount persistent storage";
           };
           directories = mkOption {
-            type = with types; listOf str;
+            type =
+              with types;
+              listOf (oneOf [
+                str
+                (attrsOf str)
+              ]);
             default = [ ];
             example = [
               "/var/log"
@@ -50,16 +58,16 @@
           environment.persistence.${config.persist.root} = {
             enable = true;
             hideMounts = true;
-            directories = [
+            directories = lib.flatten [
               "/var/log"
               "/var/lib/bluetooth"
               "/var/lib/nixos"
               "/var/lib/systemd"
               "/var/log/journal"
               "/etc/NetworkManager/system-connections"
-            ]
-            ++ config.persist.directories;
-            files = [
+              config.persist.directories
+            ];
+            files = lib.flatten [
               "/etc/machine-id"
               # "/etc/passwd"
               # "/etc/group"
@@ -73,8 +81,8 @@
               "/etc/ssh/ssh_host_ed25519_key.pub"
               "/etc/ssh/ssh_host_rsa_key"
               "/etc/ssh/ssh_host_rsa_key.pub"
-            ]
-            ++ config.persist.files;
+              config.persist.files
+            ];
           };
 
           # When /etc is not persisted, sudo lectures on first use every boot
@@ -93,6 +101,8 @@
         ...
       }:
       {
+        imports = with self.modules.homeManager; [ jail-persist ];
+
         options.persist = {
           files = lib.mkOption {
             type = with lib.types; listOf str;
@@ -111,6 +121,7 @@
             description = "Directories to persist";
           };
         };
+
         config =
           let
             normalize = lib.strings.removePrefix "${config.home.homeDirectory}/";
