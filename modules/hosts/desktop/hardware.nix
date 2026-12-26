@@ -48,7 +48,7 @@
           };
         };
 
-        # Render on the RX 7900 XT; both displays are wired to the Radeon 610M.
+        # overflow rendering to RX 7900 XT; both displays are wired to the Radeon 610M.
         home-manager.sharedModules = [
           {
             xdg.configFile."uwsm/env-hyprland.d/10-gpu".text = /* sh */ ''
@@ -56,7 +56,7 @@
               radeon610m=/dev/dri/by-path/pci-0000:18:00.0-card
 
               if [ -c "$rx7900xt" ] && [ -c "$radeon610m" ]; then
-                export AQ_DRM_DEVICES="$(readlink -f "$rx7900xt"):$(readlink -f "$radeon610m")"
+                export AQ_DRM_DEVICES="$(readlink -f "$radeon610m"):$(readlink -f "$rx7900xt")"
               fi
               unset rx7900xt radeon610m
             '';
