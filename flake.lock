@@ -253,6 +253,18 @@
         "type": "github"
       }
     },
+    "fennel-ls-docset": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-UbahFnl2SmThdWECyYrJBj2pIhil8S6E7ubr/KT9IKo=",
+        "type": "file",
+        "url": "https://git.sr.ht/~micampe/fennel-ls-nvim-docs/blob/main/nvim.lua"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://git.sr.ht/~micampe/fennel-ls-nvim-docs/blob/main/nvim.lua"
+      }
+    },
     "firefox-gnome-theme": {
       "flake": false,
       "locked": {
@@ -647,6 +659,22 @@
       "original": {
         "owner": "nix-community",
         "repo": "lanzaboote",
+        "type": "github"
+      }
+    },
+    "libfprint": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796847962,
+        "narHash": "sha256-Wpc694dAEJ/90JA96GxTF1JeEnt6RXxBapw4CeH+3Mk=",
+        "owner": "vojtapl",
+        "repo": "libfprint",
+        "rev": "f84dad00114621e27cedbd3553a4ed82a81f331b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "vojtapl",
+        "repo": "libfprint",
         "type": "github"
       }
     },
@@ -1152,6 +1180,7 @@
         "disko": "disko",
         "emacs-overlay": "emacs-overlay",
         "extra-container": "extra-container",
+        "fennel-ls-docset": "fennel-ls-docset",
         "flake-compat": "flake-compat",
         "flake-file": "flake-file",
         "flake-parts": "flake-parts",
@@ -1163,6 +1192,7 @@
         "import-tree": "import-tree",
         "jail": "jail",
         "lanzaboote": "lanzaboote",
+        "libfprint": "libfprint",
         "nix-index-database": "nix-index-database",
         "nixhelm": "nixhelm",
         "nixidy": "nixidy",

@@ -19,6 +19,8 @@
                   dir = "/persist";
                   exclude = [
                     "/tmp"
+                    # Fingerprint templates + sensor pairing key stay local.
+                    "/var/lib/fprint"
                     "**/llama/models/"
                     "**/.cache/"
                     "**/.local/"

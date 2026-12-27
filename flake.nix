@@ -41,6 +41,10 @@
         nixpkgs.follows = "nixpkgs";
       };
     };
+    fennel-ls-docset = {
+      url = "https://git.sr.ht/~micampe/fennel-ls-nvim-docs/blob/main/nvim.lua";
+      flake = false;
+    };
     flake-compat = {
       url = "github:nixos/flake-compat";
       flake = false;
@@ -88,6 +92,10 @@
         nixpkgs.follows = "nixpkgs";
         pre-commit.inputs.flake-compat.follows = "flake-compat";
       };
+    };
+    libfprint = {
+      url = "github:vojtapl/libfprint";
+      flake = false;
     };
     nix-index-database = {
       url = "github:nix-community/nix-index-database";
