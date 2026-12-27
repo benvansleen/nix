@@ -253,6 +253,29 @@
         "type": "github"
       }
     },
+    "fenix": {
+      "inputs": {
+        "nixpkgs": [
+          "nvim",
+          "nib",
+          "nixpkgs"
+        ],
+        "rust-analyzer-src": "rust-analyzer-src"
+      },
+      "locked": {
+        "lastModified": 1797112326,
+        "narHash": "sha256-0ncpjIJXktcXMzmo7vffIra7C3X6xG5gl9mcfq9o7Yk=",
+        "owner": "nix-community",
+        "repo": "fenix",
+        "rev": "2d8b7ddf13dbde7c672784fb3dc9dce9f7adf9a7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "fenix",
+        "type": "github"
+      }
+    },
     "firefox-gnome-theme": {
       "flake": false,
       "locked": {
@@ -650,6 +673,28 @@
         "type": "github"
       }
     },
+    "nib": {
+      "inputs": {
+        "fenix": "fenix",
+        "nixpkgs": [
+          "nvim",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798296505,
+        "narHash": "sha256-eyqIrHWf6j3uacTvG+H4qMEK+w+AE1imJaZffVfuagw=",
+        "owner": "manic-systems",
+        "repo": "nib",
+        "rev": "9d0c986f5d7d4f8943df9d307fe709453611759d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "manic-systems",
+        "repo": "nib",
+        "type": "github"
+      }
+    },
     "nix-index-database": {
       "inputs": {
         "nixpkgs": [
@@ -887,6 +932,7 @@
         ],
         "gitignore": "gitignore_2",
         "import-tree": "import-tree_2",
+        "nib": "nib",
         "nixpkgs": [
           "nixpkgs"
         ],
@@ -902,11 +948,11 @@
         "wrappers": "wrappers"
       },
       "locked": {
-        "lastModified": 1798128088,
-        "narHash": "sha256-femyeV6sBPr5FnefAlm9QTPm+Bfgma7A91Vf5ziOvts=",
+        "lastModified": 1798382257,
+        "narHash": "sha256-MIsiHSWOkGsqfqQmIe5RYHPwjOfGQ6zcx0erK9cPvqA=",
         "owner": "benvansleen",
         "repo": "nvim",
-        "rev": "2def2de3b5e4a41606fa4c5c8789173225129444",
+        "rev": "494c7d656d39db6d1c0b2f8f3c570f9084dca54f",
         "type": "github"
       },
       "original": {
@@ -1181,6 +1227,23 @@
         "treefmt-nix": "treefmt-nix"
       }
     },
+    "rust-analyzer-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796950381,
+        "narHash": "sha256-BbR8+M4xH/fu1OZJQW9wHql+CHuAbvLMK/ha11Y3keE=",
+        "owner": "rust-lang",
+        "repo": "rust-analyzer",
+        "rev": "271bcc0ad9d89541511fbd9288e8a613b53bafc5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rust-lang",
+        "ref": "nightly",
+        "repo": "rust-analyzer",
+        "type": "github"
+      }
+    },
     "rust-overlay": {
       "inputs": {
         "nixpkgs": [
@@ -1212,11 +1275,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797950606,
-        "narHash": "sha256-5nHgt3Q2LeIqY7k3ZV6KRoruhi18JxbLpp6dSFlbZd0=",
+        "lastModified": 1798312004,
+        "narHash": "sha256-29hTggxYDSEz9Jq8B84N0zVZHpNFPUXhLbvekRCl02c=",
         "ref": "refs/heads/master",
-        "rev": "43918a6dc7b0aa2e84168710ad79c4a967e34f8b",
-        "revCount": 45,
+        "rev": "f105405aada1d764088dce80cf5db38c2300f06c",
+        "revCount": 46,
         "type": "git",
         "url": "ssh://git@github.com/benvansleen/secrets.git"
       },
