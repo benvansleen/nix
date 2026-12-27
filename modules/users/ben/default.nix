@@ -64,9 +64,7 @@ in
             homeDirectory = dirs.root;
             packages = with pkgs; [
               bandwhich
-              nix-output-monitor
-              nh
-              nixd
+              rom
             ];
 
             file.".ssh/config".text = ''

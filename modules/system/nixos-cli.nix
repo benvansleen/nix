@@ -3,10 +3,11 @@
 {
   flake-file.inputs.nixos-cli.url = "gh:nix-community/nixos-cli";
 
-  flake.modules.nixos.nixosCli = {
+  flake.modules.nixos.nixosCli = { pkgs, ... }: {
     imports = [ inputs.nixos-cli.nixosModules.nixos-cli ];
 
     config = {
+      environment.systemPackages = with pkgs; [ nix-output-monitor ];
       programs.nixos-cli = {
         enable = true;
         option-cache.enable = false;

@@ -19,6 +19,8 @@
 #                           bind-mounted over ~ (upstream persist-home)
 #   { name; user; … }     — system home at /var/lib/jail.nix/home/<name>,
 #                           set as HOME (persist-system-home combinator)
+
+# nib: ignore-file[ambiguous-with, shadowed-binding]
 {
   inputs,
   self,
@@ -235,9 +237,8 @@
             (builtins.filter (s: builtins.isAttrs s.home))
             (map (s: {
               directory = "/var/lib/jail.nix/home/${s.home.name}";
-              user = s.home.user;
+              inherit (s.home) user mode;
               group = if s.home.group != null then s.home.group else s.home.user;
-              mode = s.home.mode;
             }))
           ];
         };

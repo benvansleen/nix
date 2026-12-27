@@ -1,4 +1,4 @@
-{ inputs, self, ... }:
+{ inputs, ... }:
 
 {
   flake-file.inputs = {
@@ -18,7 +18,6 @@
     {
       config,
       osConfig,
-      pkgs,
       ...
     }:
     {
@@ -26,29 +25,21 @@
         (inputs.nvim.homeModules.default or inputs.nvim.homeModules.nvim)
       ];
 
-      config =
-        let
-          flake-outputs = "(builtins.getFlake ${self.outPath}).outputs.nixosConfigurations.${osConfig.machine.name}";
-        in
-        {
-          wrappers.neovim = {
-            enable = osConfig.machine.desktop;
-            settings = {
-              nixdNixpkgsPath = "import ${pkgs.path} { }";
-              nixdNixosPath = "${flake-outputs}.options";
-              nixdHomeManagerPath = "${flake-outputs}.options.home-manager.users.type.getSubOptions [ ]";
-            };
-          };
-
-          home.file = {
-            ".local/share/fennel-ls/docsets/nvim.lua".source = inputs.fennel-ls-docset;
-          };
-
-          persist.directories = with config.xdg; [
-            "${configHome}/nvim"
-            "${dataHome}/nvim"
-            "${stateHome}/nvim"
-          ];
+      config = {
+        wrappers.neovim = {
+          enable = osConfig.machine.desktop;
+          settings = { };
         };
+
+        home.file = {
+          ".local/share/fennel-ls/docsets/nvim.lua".source = inputs.fennel-ls-docset;
+        };
+
+        persist.directories = with config.xdg; [
+          "${configHome}/nvim"
+          "${dataHome}/nvim"
+          "${stateHome}/nvim"
+        ];
+      };
     };
 }
