@@ -59,6 +59,24 @@
         config =
           let
             cfg = config.modules.k3s;
+            helper = pkgs.writeShellScriptBin "k3s-nix" ''
+              set -eu
+              test "$#" -eq 0
+              cd /
+              exec ${pkgs.coreutils}/bin/env -i \
+                PATH=${
+                  lib.makeBinPath [
+                    config.nix.package
+                    pkgs.kubectl
+                    pkgs.cri-tools
+                    pkgs.systemd
+                    pkgs.coreutils
+                    pkgs.bash
+                  ]
+                } \
+                HOME=/root KUBECONFIG=/etc/rancher/k3s/k3s.yaml \
+                ${pkgs.python3}/bin/python3 -I ${../../deployment/helper.py} ${config.services.k3s.role}
+            '';
           in
           {
             services.k3s = {
@@ -244,7 +262,23 @@
                   };
             };
 
+            security.sudo.extraRules = lib.mkIf config.services.k3s.enable [
+              {
+                users = [ "ben" ];
+                commands = [
+                  {
+                    command = "/run/current-system/sw/bin/k3s-nix";
+                    options = [
+                      "NOPASSWD"
+                      "NOSETENV"
+                    ];
+                  }
+                ];
+              }
+            ];
+            systemd.tmpfiles.rules = [ "d /var/lib/k3s-nix 0755 root root -" ];
             environment.systemPackages = with pkgs; [
+              helper
               k9s
               kubectl
             ];
@@ -257,6 +291,7 @@
             };
 
             persist.directories = [
+              "/var/lib/k3s-nix"
               "/var/lib/rancher/k3s"
               "/etc/rancher"
             ]
