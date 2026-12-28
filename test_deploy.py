@@ -543,7 +543,32 @@ class Tests(unittest.TestCase):
             self.go("switch", "B", "verify")
         with self.assertRaises(RuntimeError):
             self.go("test", "C")
+        with self.assertRaises(RuntimeError):
+            self.go("switch", "C")
         self.assertEqual(self.go("rollback"), s)
+
+    def test_replace_failed_initial_switch(self):
+        with self.assertRaises(TimeoutError):
+            self.go("switch", "A", "verify")
+        with self.assertRaises(RuntimeError):
+            self.go("test", "B")
+        self.lab.calls.clear()
+        state = self.go("switch", "B")
+        self.assertEqual(self.lab.calls, ["server", "agent", "apply", "reconcile"])
+        self.assertIsNone(state.pending)
+        self.assertEqual(state.stable, 1)
+        self.assertEqual(state.generation(1).git, "B")
+        self.assertIsNone(state.prior)
+
+    def test_initial_switch_cannot_replace_other_pending_work(self):
+        for command, failure in [("switch", "apply"), ("test", "verify")]:
+            self.lab = Memory()
+            with self.assertRaises(OSError):
+                self.go(command, "A", failure)
+            pending = self.lab.state.pending
+            with self.assertRaises(RuntimeError):
+                self.go("switch", "B")
+            self.assertEqual(self.lab.state.pending, pending)
 
     def test_partial_apply(self):
         s = self.go("switch")

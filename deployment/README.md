@@ -126,8 +126,11 @@ Inspect `kube-system/deployment-history` (ConfigMap, `data.state`) and
 `kube-system/deployment-lock` (Lease) after a failure. Never remove them to
 force progress. After lease expiry, verify the previous deployer and remote
 commands have stopped before explicit recovery. A failed test verification
-can be replaced by another test. A failed switch can be resumed, aborted
-or rolled back. An interrupted apply requires resume or abort. If a node
+can be replaced by another test. If the first switch reports `VerificationFailed`
+with no current or stable deployment, review `diff` and run `switch` from
+a corrected clean commit to replace the attempt. `resume` retries the original
+plan. An interrupted first apply must be resumed. With a current deployment,
+use `resume`, `abort-pending` or rollback to a retained generation. If a node
 was offline, reapply or use `resume` after it returns. Missing dirty
 artifacts cannot be rebuilt from Git. Before reusing a hostname, remove
 the old Node object so it cannot confer stale scheduling labels.

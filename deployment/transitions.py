@@ -39,6 +39,12 @@ def begin(
         and (
             isinstance(op, Rollback)
             or (isinstance(op, Test) and isinstance(p.attempt.operation, Test))
+            or (
+                isinstance(op, Switch)
+                and isinstance(p.attempt.operation, Switch)
+                and state.active is None
+                and state.stable is None
+            )
         )
     ):
         raise RuntimeError("pending operation; use resume or abort-pending")
