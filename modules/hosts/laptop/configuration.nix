@@ -2,7 +2,12 @@
 
 {
   flake.modules.nixos.laptop-configuration =
-    { config, lib, ... }:
+    {
+      config,
+      pkgs,
+      lib,
+      ...
+    }:
     let
       if-using-sops = lib.mkIf (builtins.hasAttr "sops" config);
     in
@@ -99,6 +104,20 @@
           };
 
           irqbalance.enable = false;
+        };
+
+        systemd.services.scx-lavd = {
+          description = "LAVD CPU scheduler";
+          wantedBy = [ "multi-user.target" ];
+
+          unitConfig.ConditionPathIsDirectory = "/sys/kernel/sched_ext";
+
+          serviceConfig = {
+            ExecStart = "${pkgs.scx.rustscheds}/bin/scx_lavd --autopilot --pinned-slice-us 500";
+            Restart = "on-failure";
+            RestartSec = 5;
+            KillSignal = "SIGINT";
+          };
         };
 
         # Experimental
