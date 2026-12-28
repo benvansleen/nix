@@ -100,18 +100,24 @@ let
       };
   };
   # A DaemonSet pod cannot be labelled by node, so generate one DaemonSet
-  # per k3s node; each is pinned by nodeSelector and labelled by node.
+  # per registered host; each is pinned by nodeSelector and labelled by node.
   nodes =
     let
       hosts = builtins.attrValues (
-        lib.filterAttrs (_: host: host.config.services.k3s.enable or false) self.nixosConfigurations
+        lib.filterAttrs (
+          _: host: (host.config.services.k3s.enable or false) && host.config.modules.k3s.workloads ? opencode
+        ) self.nixosConfigurations
       );
     in
     map (host: host.config.networking.hostName) hosts;
 in
 {
   flake.modules = {
-    nixos.k3s.imports = [ server.nixosModule ];
+    nixos.k3s =
+      { config, pkgs, ... }:
+      {
+        config = lib.mkIf config.machine.desktop (server.nixosModule { inherit pkgs; });
+      };
 
     nixos.k3s-opencode =
       { config, lib, ... }:
