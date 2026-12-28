@@ -12,6 +12,7 @@
         longhorn
         monitoring
         nginx
+        opencode
         pihole
         searx
         tailscale-operator
@@ -55,6 +56,10 @@
           };
         };
         nginx.enable = false;
+        opencode = {
+          enable = true;
+          homeDir = self.constants.users.ben.home;
+        };
         pihole.enable = true;
         searx.enable = true;
         tailscale-operator.enable = true;

@@ -66,7 +66,7 @@
   };
 
   config = {
-    flake-file.inputs.jail.url = "sourcehut:~alexdavid/jail.nix";
+    flake-file.inputs.jail.url = "sourcehut:alexdavid/jail.nix";
 
     flake = {
       overlays.jailed =

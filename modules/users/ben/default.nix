@@ -5,11 +5,10 @@
 }:
 
 let
-  user = "ben";
-  homeDir = "/home/${user}";
+  user = self.constants.users.ben;
 in
 {
-  flake.modules.homeManager.${user} =
+  flake.modules.homeManager.${user.name} =
     {
       osConfig,
       pkgs,
@@ -32,7 +31,7 @@ in
       config =
         let
           dirs = {
-            root = homeDir;
+            root = user.home;
             config = ".config";
             data = ".local/share";
             state = ".local/state";
@@ -60,8 +59,8 @@ in
           };
 
           home = {
-            username = user;
-            homeDirectory = dirs.root;
+            username = user.name;
+            homeDirectory = user.home;
             packages = with pkgs; [
               bandwhich
               rom
@@ -82,10 +81,10 @@ in
 
           programs.git.settings.user = {
             inherit (inputs.secrets.personal-info) email;
-            name = user;
+            inherit (user) name;
           };
 
-          sops = inputs.secrets.${user} "${dirs.root}/.ssh/master" // {
+          sops = inputs.secrets.${user.name} "${dirs.root}/.ssh/master" // {
             secrets.github_copilot.path = "${dirs.config}/github-copilot/apps.json";
           };
 
@@ -93,7 +92,7 @@ in
         };
     };
 
-  flake.modules.nixos.${user} =
+  flake.modules.nixos.${user.name} =
     {
       config,
       pkgs,
@@ -104,13 +103,13 @@ in
         sops-user
       ];
 
-      home-manager.users.${user}.imports = [
-        self.modules.homeManager.${user}
+      home-manager.users.${user.name}.imports = [
+        self.modules.homeManager.${user.name}
       ];
 
       modules = {
-        k3s.users = [ user ];
-        sops-user.username = user;
+        k3s.users = [ user.name ];
+        sops-user.username = user.name;
       };
 
       programs = {
@@ -122,13 +121,20 @@ in
         zsh.enable = true;
       };
 
-      users.users.${user} = {
-        isNormalUser = true;
-        shell = if config.machine.desktop then pkgs.nushell else pkgs.zsh;
-        home = homeDir;
+      assertions = [
+        {
+          assertion = config.users.groups.users.gid == self.constants.users.ben.gid;
+          message = "constants.users.ben.gid must match the users group gid";
+        }
+      ];
 
-        description = "Ben Van Sleen";
+      users.users.${user.name} = {
+        isNormalUser = true;
+        inherit (user) home uid description;
+        shell = if config.machine.desktop then pkgs.nushell else pkgs.zsh;
+
         extraGroups = [
+          user.group
           "wheel"
           "video"
           "audio"

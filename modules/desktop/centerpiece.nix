@@ -1,14 +1,7 @@
 { inputs, moduleWithSystem, ... }:
 
 {
-  flake-file.inputs.centerpiece = {
-    url = "github:friedow/centerpiece";
-    inputs = {
-      home-manager.follows = "home-manager";
-      nixpkgs.follows = "nixpkgs";
-      treefmt-nix.follows = "treefmt-nix";
-    };
-  };
+  flake-file.inputs.centerpiece.url = "gh:friedow/centerpiece";
 
   flake.modules.homeManager.centerpiece = moduleWithSystem (
     { system, pkgs, ... }:

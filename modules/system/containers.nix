@@ -1,13 +1,7 @@
 { inputs, ... }:
 
 {
-  flake-file.inputs.extra-container = {
-    url = "github:erikarvstedt/extra-container";
-    inputs = {
-      nixpkgs.follows = "nixpkgs";
-      flake-utils.inputs.systems.follows = "systems";
-    };
-  };
+  flake-file.inputs.extra-container.url = "gh:erikarvstedt/extra-container";
 
   flake.modules.nixos.containers =
     {

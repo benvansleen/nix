@@ -7,17 +7,8 @@
 
 {
   flake-file.inputs = {
-    emacs-overlay = {
-      url = "github:nix-community/emacs-overlay";
-      inputs = {
-        nixpkgs.follows = "nixpkgs";
-        nixpkgs-stable.follows = "nixpkgs-stable";
-      };
-    };
-    opencode = {
-      url = "github:anomalyco/opencode";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    emacs-overlay.url = "gh:nix-community/emacs-overlay";
+    opencode.url = "gh:anomalyco/opencode";
   };
 
   flake.overlaid = {

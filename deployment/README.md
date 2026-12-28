@@ -32,12 +32,9 @@ before applying. Direct `nixidy apply` bypasses the lock and history.
    `/var/lib/k3s-nix`. Keep this generation available for recovery.
    `03c736a` has the earlier protocol and is insufficient for this deployer.
    Review just the transitional OS changes with `git diff 46a2175..87d1b77`.
-2. Integrate the rest of this branch for workload deployment. If your tree
-   includes the separate OpenCode Kubernetes module, first apply
-   `git apply deployment/opencode.patch` and commit that adaptation. It
-   preserves per-node pinning, removes old store-view overrides and permits
-   the startup script to populate its root filesystem. The module itself is
-   absent from this branch's base. Check the diff for unexpected removals.
+2. Integrate the rest of this branch for workload deployment. The OpenCode
+   DaemonSets already use revision gates alongside per-node pinning. Check
+   the diff for unexpected removals.
    Build and review the plan. **Leave the transitional OS running.** Run a
    clean `nix run .#deploy -- switch` to establish the first stable generation.
    There is no automatic rollback and no earlier recorded target on first

@@ -64,6 +64,17 @@
                         { name = secretName; }
                       ];
                     };
+                    # *.${domain} does not match two-level names like
+                    # desktop.opencode.${domain}.
+                    websecure-opencode = {
+                      port = 8443;
+                      hostname = "*.opencode.${domain}";
+                      protocol = "HTTPS";
+                      namespacePolicy.from = "All";
+                      certificateRefs = [
+                        { name = secretName; }
+                      ];
+                    };
                   };
                 };
 
@@ -90,7 +101,10 @@
             resources = {
               certificates.gateway-vansleen-dev.spec = lib.mkIf config.modules.cert-manager.enable {
                 inherit secretName;
-                dnsNames = [ "*.${domain}" ];
+                dnsNames = [
+                  "*.${domain}"
+                  "*.opencode.${domain}"
+                ];
                 issuerRef = {
                   name = "letsencrypt-cloudflare";
                   kind = "ClusterIssuer";

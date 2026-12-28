@@ -1,12 +1,7 @@
 { inputs, ... }:
 
 {
-  flake-file.inputs = {
-    treefmt-nix = {
-      url = "github:numtide/treefmt-nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-  };
+  flake-file.inputs.treefmt-nix.url = "gh:numtide/treefmt-nix";
 
   imports = [
     inputs.treefmt-nix.flakeModule
@@ -15,6 +10,7 @@
   perSystem.treefmt = {
     projectRootFile = "flake.nix";
     settings.global.excludes = [
+      ".tack/*"
       ".envrc"
       "*.el"
       "*.sops*"

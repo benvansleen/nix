@@ -1,19 +1,10 @@
 { inputs, ... }:
 {
   flake-file.inputs = {
-
-    sops-nix = {
-      url = "github:Mic92/sops-nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
+    sops-nix.url = "gh:Mic92/sops-nix";
     secrets = {
-      url = "git+ssh://git@github.com/benvansleen/secrets.git";
+      url = "gh-private:benvansleen/secrets.git";
       # url = "path:/home/ben/.config/nix/secrets";
-      inputs = {
-        nixpkgs.follows = "nixpkgs";
-        systems.follows = "systems";
-      };
     };
   };
 

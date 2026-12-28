@@ -17,6 +17,7 @@
           zsh
 
           ben-git
+          ben-ssh
           ben-starship
           ben-television
           ben-zsh

@@ -11,6 +11,7 @@
             theme = "${pkgs.local."sddm-theme/default"}";
           };
         };
+        services.speechd.enable = false;
       };
     };
 }
