@@ -24,12 +24,14 @@ before applying. Direct `nixidy apply` bypasses the lock and history.
 
 ## Migration order
 
-1. Integrate the two helper commits through `03c736a` into the **currently
+1. Integrate the helper commits through **`87d1b77`** into the **currently
    deployed OS sources** first. Preserve local modules, pinned package inputs
    and the old `/etc/k3s-nix` targets. Confirm the view paths still match
    live pods. Switch this transitional generation on **every** node. It
    installs the `k3s-nix` helper, its scoped sudo rule and persistent
    `/var/lib/k3s-nix`. Keep this generation available for recovery.
+   `03c736a` has the earlier protocol and is insufficient for this deployer.
+   Review just the transitional OS changes with `git diff 46a2175..87d1b77`.
 2. Integrate the rest of this branch for workload deployment. If your tree
    includes the separate OpenCode Kubernetes module, first apply
    `git apply deployment/opencode.patch` and commit that adaptation. It
@@ -72,16 +74,34 @@ Workloads can read the whole host store. Keep secrets outside it.
 | `test` | Apply live and verify. Accept tracked edits and staged additions. Preserve stable. |
 | `switch` | Require clean Git, apply and verify, promote if different from stable. |
 | `generations` | List retained switches, provenance and current/stable markers. |
+| `status` | Read current, stable, pending, Lease holder, node availability and missing revisions without taking the Lease or repairing state. Requires server access and SSH for local inspections. |
 | `rollback` | Restore stable. `rollback N` also selects generation N; `rollback --previous` restores the previous activation. |
 | `resume` | Retry recorded work, including an interrupted abort, or reconcile committed state. |
 | `abort-pending` | Reapply and verify current before clearing pending. Requires a current deployment. |
 
 All apply modes can prune resources. Change `generationsToKeep` (default
-10) or `overrides."namespace/controller"` in `modules/flake/outputs/apps/deploy.nix`.
+10) in `modules/flake/outputs/apps/deploy.nix`. Register controllers under
+`workloadControllers."namespace/controller"` in their Kubernetes module.
+Use the `name` attributes of the same `mkNixContainer` values that supply
+the pod specs; set `daemon = true` for DaemonSets. The plan checks the
+rendered commands, mounts and selectors and reads the desired replica count.
 The per-controller options are `required` and `verificationTimeoutSeconds`
 (defaults false and 300). Only Pi-hole requires available capacity. Existing
 HTTP/TCP readiness probes run on the candidate pods. Helm releases are
 applied with the environment; rollout checks cover Nix workloads.
+
+History uses schema 2, intended for a fresh install. Schema 1 prototype
+records are incompatible. Each attempt, active deployment and switched
+generation has its own plan. Changing a timeout alone keeps the same
+artifact ID. Successful reactivation updates the active policy without
+rewriting an existing generation; numbered rollback uses its original policy.
+
+The node helper accepts `inspect`, `reconcile` and server-only `apply`.
+Staging reconciles retained bundles plus the candidate without pruning.
+After commit, the deployer protects mounts from live and terminating pods,
+withdraws obsolete labels and requests cleanup. Bundle, entrypoint and
+server apply roots have separate lifetimes. An unavailable historical
+bundle is reported; the candidate must be available on every participant.
 
 Inspect `kube-system/deployment-history` (ConfigMap, `data.state`) and
 `kube-system/deployment-lock` (Lease) after a failure. Never remove them to

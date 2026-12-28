@@ -5,14 +5,18 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from typing import Any
 
-from .domain import DeploymentId, Entry, History, Participants, Plan, Policy, Role
-from .kubernetes import NS, PREFIX, Cluster, Resource, run
+import msgspec
+
+from .domain import DeploymentId, History, Participants, Plan, Role
+from .helper import Bundle, Desired
+from .kubernetes import LOCK, NS, PREFIX, Cluster, Resource, run
 from .nix import snapshot
-from .orchestration import checks
+from .rollout import labels, verify
 
 
 def eligible(
@@ -42,90 +46,44 @@ def eligible(
     return tuple(participants)
 
 
-def complete(
-    controller: Resource,
-    policy: Policy,
-    nodes: set[str],
-    pods: list[Resource],
-    labels: dict[str, str],
-) -> bool:
-    status = controller.get("status", {})
-    if status.get("observedGeneration", 0) < controller["metadata"]["generation"]:
-        return False
-    selector = controller["spec"]["template"]["spec"]["nodeSelector"]
-    if not labels.items() <= selector.items():
-        return False
-    active = [p for p in pods if not p["metadata"].get("deletionTimestamp")]
-    if policy.daemon:
-        if {p["spec"].get("nodeName") for p in active} != nodes:
-            return False
-        if status.get("updatedNumberScheduled", 0) < len(nodes):
-            return False
-        count = len(nodes)
-    else:
-        count = policy.replicas if policy.replicas is not None else 1
-        if any(
-            status.get(k, 0) != count
-            for k in (
-                "updatedReplicas",
-                "replicas",
-                "availableReplicas",
-                "readyReplicas",
-            )
-        ):
-            return False
-    return len(active) == count and all(
-        p["spec"].get("nodeName") in nodes
-        and labels.items() <= p["spec"].get("nodeSelector", {}).items()
-        and any(
-            c["type"] == "Ready" and c["status"] == "True"
-            for c in p.get("status", {}).get("conditions", [])
-        )
-        for p in active
-    )
+class Inspection(msgspec.Struct, frozen=True):
+    missing: tuple[str, ...]
+    valid: tuple[str, ...]
 
 
-def labels(entries: Mapping[str, Entry]) -> dict[str, str]:
-    return {PREFIX + name + "-" + e.rev: "true" for name, e in entries.items()}
-
-
-def owner(obj: Resource) -> str | None:
-    return next(
-        (
-            o["uid"]
-            for o in obj["metadata"].get("ownerReferences", [])
-            if o.get("controller")
-        ),
-        None,
-    )
-
-
-def candidate_pods(
-    obj: Resource,
-    pods: list[Resource],
-    sets: list[Resource],
-    nodes: set[str],
-    daemon: bool,
-) -> list[Resource]:
-    uid = obj["metadata"]["uid"]
-    if daemon:
-        return [
-            p for p in pods if owner(p) == uid and p["spec"].get("nodeName") in nodes
-        ]
-    annotation = "deployment.kubernetes.io/revision"
-    revision = obj["metadata"].get("annotations", {}).get(annotation)
-    active: set[str] = set()
-    for rs in sets:
-        if owner(rs) != uid:
+def desired_node(
+    state: History,
+    node: str,
+    server: str,
+    candidate: Plan | None = None,
+    pods: list[Resource] | None = None,
+) -> Desired:
+    plans = dict(state.records)
+    if candidate:
+        plans[candidate.id] = candidate
+    bundles: dict[str, Bundle] = {}
+    for ident, plan in plans.items():
+        if node not in plan.runtime:
             continue
-        if (
-            revision
-            and rs["metadata"].get("annotations", {}).get(annotation) == revision
-        ):
-            active.add(rs["metadata"]["uid"])
-        elif rs["spec"].get("replicas", 0) or rs.get("status", {}).get("replicas", 0):
-            return []
-    return [p for p in pods if owner(p) in active]
+        runtime = plan.runtime[node]
+        bundles[ident] = Bundle(
+            runtime.bundle,
+            {f"{k}/{e.rev}": e.path for k, e in runtime.entries.items()},
+            plan.apply if node == server else None,
+        )
+    prefix = "/var/lib/k3s-nix/workloads/"
+    mounted = {
+        path.removeprefix(prefix)
+        for pod in pods or []
+        if pod["spec"].get("nodeName") == node
+        for vol in pod["spec"].get("volumes", [])
+        if (path := vol.get("hostPath", {}).get("path", "")).startswith(prefix)
+    }
+    return Desired(bundles, tuple(sorted(mounted)), pods is not None)
+
+
+def gate_key(rel: str) -> str:
+    return PREFIX + rel.replace("/", "-")
 
 
 class Production(Cluster):
@@ -139,7 +97,7 @@ class Production(Cluster):
             raise ValueError("invalid node inventory")
         self.k("get", "--raw=/readyz")
         uid = self.k("get", "namespace", NS, "-o", "jsonpath={.metadata.uid}")
-        if not uid or uid != self.remote(self.server, "identity"):
+        if not uid or uid != self.remote(self.server, "inspect", identity=True):
             raise RuntimeError(
                 "kubectl context does not match the configured k3s server"
             )
@@ -195,23 +153,6 @@ class Production(Cluster):
             self.server,
         )
 
-    def audit(self, node: str) -> set[str]:
-        entries = {
-            f"{name}/{e.rev}": e.path
-            for rec in self.state.records.values()
-            if node in rec.runtime
-            for name, e in rec.runtime[node].entries.items()
-        }
-        existing = json.loads(self.k("get", "node", node, "-o", "json"))["metadata"][
-            "labels"
-        ]
-        good: set[str] = set(json.loads(self.remote(node, "audit", entries=entries)))
-        for rel in entries.keys() - good:
-            key = PREFIX + rel.replace("/", "-")
-            if key in existing:
-                self.k("label", "node", node, key + "-")
-        return good
-
     def restore(self, ident: DeploymentId) -> None:
         state = self.state
         sources = (
@@ -234,47 +175,91 @@ class Production(Cluster):
         if snapshot(rev)[0].id != ident:
             raise RuntimeError(f"{rev}: rebuilt artifacts differ from {ident}")
 
-    def deliver(self, node: str, ident: DeploymentId, plan: Plan) -> None:
-        runtime = plan.runtime[node]
-        entries = {f"{k}/{e.rev}": e.path for k, e in runtime.entries.items()}
-        paths = [runtime.bundle]
-        if node == self.server:
-            paths.append(plan.apply)
-        present = self.remote(node, "present", paths=paths) == "yes"
+    def inspect(
+        self, node: str, desired: Desired, image: str | None = None
+    ) -> Inspection:
+        return msgspec.json.decode(
+            self.remote(node, "inspect", desired=asdict(desired), image=image),
+            type=Inspection,
+        )
+
+    def sync(self, node: str, desired: Desired, candidate: Plan | None = None) -> None:
+        existing = json.loads(self.k("get", "node", node, "-o", "json"))["metadata"][
+            "labels"
+        ]
+        report = self.inspect(node, desired, candidate.image if candidate else None)
+        valid = {gate_key(k) for k in report.valid}
+        wanted = {gate_key(k) for k in (*desired.entries, *desired.mounted)}
+        remove = {
+            k
+            for k in existing
+            if k.startswith(PREFIX)
+            and (k not in valid or (desired.cleanup and k not in wanted))
+        }
+        if remove:
+            self.k("label", "node", node, *(k + "-" for k in sorted(remove)))
+        required = candidate.id if candidate else None
+        missing = set(report.missing)
         for attempt in range(2):
-            try:
-                # Reuse already-rooted remote bundles even from a fresh deployer.
-                if attempt or not present:
+            transfer: set[str] = set()
+            for ident, b in desired.deployments.items():
+                paths = missing.intersection(b.paths)
+                if not paths:
+                    continue
+                try:
                     if sp.run(
-                        ["nix", "path-info", *paths], capture_output=True
+                        ["nix", "path-info", *sorted(paths)],
+                        capture_output=True,
+                        check=False,
                     ).returncode:
-                        self.restore(ident)
-                    self.guarded(
-                        ["nix", "copy", "--to", f"ssh://ben@{node}", *paths],
-                        timeout=1800,
+                        self.restore(DeploymentId(ident))
+                    transfer.update(paths)
+                except (OSError, sp.SubprocessError, RuntimeError) as exc:
+                    self.guard()
+                    if ident == required:
+                        raise
+                    print(
+                        f"{node}: retained {ident[:12]} unavailable: {exc}",
+                        file=sys.stderr,
                     )
-                self.remote(
-                    node,
-                    "stage",
-                    id=ident,
-                    bundle=runtime.bundle,
-                    entries=entries,
-                    apply=plan.apply,
+            if transfer:
+                self.guarded(
+                    ["nix", "copy", "--to", f"ssh://ben@{node}", *sorted(transfer)],
+                    timeout=1800,
+                )
+            try:
+                verified = msgspec.json.decode(
+                    self.remote(
+                        node, "reconcile", desired=asdict(desired), required=required
+                    ),
+                    type=list[str],
                 )
                 break
             except sp.CalledProcessError:
                 if attempt:
                     raise
-        if entries:
+                # GC may have raced the copy before the helper installed roots.
+                missing = set(self.inspect(node, desired).missing)
+        else:
+            raise RuntimeError("reconciliation failed")
+        add = {
+            gate_key(k)
+            for k in verified
+            if existing.get(gate_key(k)) != "true" or gate_key(k) in remove
+        }
+        if add:
             self.k(
                 "label",
                 "node",
                 node,
                 "--overwrite",
-                *(key + "=true" for key in labels(runtime.entries)),
+                *(k + "=true" for k in sorted(add)),
             )
+        print(
+            f"  {node}: {len(verified)} revisions verified, {len(transfer)} store paths copied"
+        )
 
-    def stage(self, role: Role, ident: DeploymentId, plan: Plan) -> None:
+    def stage(self, role: Role, plan: Plan) -> None:
         if plan.server != self.server:
             raise RuntimeError("recorded server differs from configured server")
         if role == self.server:
@@ -291,9 +276,7 @@ class Production(Cluster):
                     raise RuntimeError(
                         f"missing Secret {ref}; switch server OS prerequisites"
                     )
-        self.remote(role, "check", image=plan.image)
-        self.audit(role)
-        self.deliver(role, ident, plan)
+        self.sync(role, desired_node(self.state, role, self.server, plan), plan)
 
     def gate(self, plan: Plan, roles: Participants) -> None:
         for role in roles:
@@ -304,86 +287,77 @@ class Production(Cluster):
                 raise RuntimeError(f"{role}: missing revision label before apply")
 
     def apply(self, plan: Plan) -> None:
-        print(self.remote(self.server, "apply", id=plan.id, apply=plan.apply))
+        output = self.remote(self.server, "apply", id=plan.id, apply=plan.apply)
+        counts: Counter[str] = Counter()
+        for line in output.splitlines():
+            action = line.rpartition(" ")[2]
+            if action in {
+                "created",
+                "configured",
+                "unchanged",
+                "pruned",
+                "serverside-applied",
+            }:
+                counts[action] += 1
+            else:
+                print(line)
+        if counts:
+            print("  " + ", ".join(f"{n} {action}" for action, n in counts.items()))
 
     def reconcile(self, state: History, roles: Participants) -> None:
         if not state.records:
             return
         pods = json.loads(self.k("get", "pods", "-A", "-o", "json"))["items"]
         for node in roles:
-            self.audit(node)
-            keep: set[str] = set()
-            for ident, plan in state.records.items():
-                if node not in plan.runtime:
-                    continue
-                keep.update(
-                    f"{n}/{e.rev}" for n, e in plan.runtime[node].entries.items()
-                )
-                try:
-                    self.deliver(node, ident, plan)
-                except (OSError, sp.SubprocessError, RuntimeError) as exc:
-                    self.guard()
-                    print(
-                        f"{node}: catch-up of {ident} deferred: {exc}", file=sys.stderr
-                    )
-            for pod in pods:
-                if pod["spec"].get("nodeName") != node:
-                    continue
-                for vol in pod["spec"].get("volumes", []):
-                    path = vol.get("hostPath", {}).get("path", "")
-                    prefix = "/var/lib/k3s-nix/workloads/"
-                    if path.startswith(prefix):
-                        keep.add(path.removeprefix(prefix))
-            wanted = {PREFIX + k.replace("/", "-") for k in keep}
-            existing = json.loads(self.k("get", "node", node, "-o", "json"))[
-                "metadata"
-            ]["labels"]
-            for key in existing:
-                if key.startswith(PREFIX) and key not in wanted:
-                    self.k("label", "node", node, key + "-")
-            self.remote(node, "prune", ids=list(state.records), keep=sorted(keep))
+            desired = desired_node(state, node, self.server, pods=pods)
+            if desired.deployments:
+                self.sync(node, desired)
+
+    def status(self) -> None:
+        state = self.state
+        lock = self.get("lease/" + LOCK) or {}
+        print(
+            "Current:",
+            state.current or "none",
+            state.active.git if state.active else "",
+        )
+        print(
+            "Stable:",
+            state.stable,
+            state.generation(state.stable).git if state.stable else "",
+        )
+        print("Lease holder:", lock.get("spec", {}).get("holderIdentity") or "none")
+        p = state.pending
+        print(
+            "Pending:",
+            type(p.attempt.operation).__name__ if p else "none",
+            type(p).__name__ if p else "",
+            p.attempt.operation.git if p else "",
+        )
+        nodes = json.loads(self.k("get", "nodes", "-o", "json"))["items"]
+        for node in eligible(nodes, self.nodes, self.server):
+            desired = desired_node(
+                state, node, self.server, p.attempt.plan if p else None
+            )
+            published = next(
+                o["metadata"]["labels"] for o in nodes if o["metadata"]["name"] == node
+            )
+            try:
+                report = self.inspect(node, desired)
+            except (OSError, sp.SubprocessError) as exc:
+                print(node, "Ready; inspection failed:", exc)
+                continue
+            missing = sorted(
+                k
+                for k in desired.entries
+                if k not in report.valid or published.get(gate_key(k)) != "true"
+            )
+            print(
+                node,
+                "Ready; missing revisions:",
+                ", ".join(missing) or "none",
+                f"({len(report.missing)} missing store paths)",
+            )
 
     def verify(self, plan: Plan, roles: Participants) -> None:
-        remaining = checks(plan, roles)
-        start = time.monotonic()
-
-        def ready(key: str, targets: set[str]) -> bool:
-            policy = plan.policy[key]
-            ns, name = key.split("/", 1)
-            daemon = bool(policy.daemon)
-            kind = "daemonset" if daemon else "deployment"
-            obj = json.loads(self.k("-n", ns, "get", kind, name, "-o", "json"))
-            pods = json.loads(self.k("-n", ns, "get", "pods", "-o", "json"))["items"]
-            sets: list[Resource] = (
-                []
-                if daemon
-                else json.loads(self.k("-n", ns, "get", "rs", "-o", "json"))["items"]
-            )
-            candidates = candidate_pods(obj, pods, sets, targets, daemon)
-            entries = plan.runtime[next(iter(targets))].entries
-            expected = labels({n: entries[n] for n in policy.containers})
-            limit = policy.verificationTimeoutSeconds or 300
-            if time.monotonic() - start >= limit:
-                raise TimeoutError(f"{key}: rollout incomplete after {limit}s")
-            if not complete(obj, policy, targets, candidates, expected):
-                return False
-            if daemon:
-                for node in targets:
-                    published = json.loads(self.k("get", "node", node, "-o", "json"))[
-                        "metadata"
-                    ]["labels"]
-                    if not expected.items() <= published.items():
-                        return False
-            return True
-
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            while remaining:
-                futures = {
-                    key: pool.submit(ready, key, targets)
-                    for key, targets in remaining.items()
-                }
-                for key, future in futures.items():
-                    if future.result():
-                        del remaining[key]
-                if remaining:
-                    time.sleep(1)
+        verify(self, plan, roles)

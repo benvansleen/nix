@@ -141,10 +141,10 @@ def inspect(desired: Desired) -> dict[str, list[str]]:
     published = {
         str(p.relative_to(PUBLIC)) for p in PUBLIC.glob("*/*") if p.is_symlink()
     }
-    return dict(
-        missing=sorted(p for p in paths if not Path(p).exists()),
-        valid=sorted(k for k in published if valid(Path(k), entries.get(k))),
-    )
+    return {
+        "missing": sorted(p for p in paths if not Path(p).exists()),
+        "valid": sorted(k for k in published if valid(Path(k), entries.get(k))),
+    }
 
 
 def reconcile(desired: Desired, required: str | None) -> list[str]:

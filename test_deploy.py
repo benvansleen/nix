@@ -14,8 +14,15 @@ from deployment.codec import decode, encode
 from deployment.domain import Entry, Plan, Policy, Runtime, State, Switch, Verifying
 from deployment.helper import link
 from deployment.nix import preflight as build
-from deployment.nodes import Production, candidate_pods, complete, eligible
-from deployment.orchestration import checks, execute
+from deployment.nodes import (
+    Inspection,
+    Production,
+    desired_node,
+    eligible,
+)
+from deployment.orchestration import execute
+from deployment.rollout import candidate_pods, complete, daemon_candidates, verify
+from deployment.transitions import Activate, Reconcile, Status, checks, decide
 
 
 class Memory:
@@ -36,7 +43,7 @@ class Memory:
     def participants(self):
         return tuple(self.roles)
 
-    def stage(self, role, ident, plan):
+    def stage(self, role, plan):
         self.calls.append(role)
         if self.failure == role:
             raise OSError("stage failed")
@@ -68,7 +75,7 @@ class Tests(unittest.TestCase):
 
     def go(self, command, version="A", fail=None):
         plan = Plan(
-            {"server": Runtime("bundle", {})},
+            {"server": Runtime("bundle", {}), "agent": Runtime("agent", {})},
             {"dns": Policy((), ("server",), required=True)},
             "image",
             version,
@@ -136,27 +143,33 @@ class Tests(unittest.TestCase):
             server="pi",
         )
         b = Mock(server="pi")
-        fail = subprocess.CalledProcessError(1, "stage")
-        b.remote.side_effect = ["yes", fail, fail]
-        with patch("deployment.nodes.sp.run", return_value=Mock(returncode=0)):
-            with self.assertRaises(subprocess.CalledProcessError):
-                Production.deliver(b, "pi", plan.id, plan)
+        b.k.return_value = json.dumps({"metadata": {"labels": {}}})
+        desired = desired_node(State(None), "pi", "pi", plan)
+        fail = subprocess.CalledProcessError(1, "reconcile")
+        b.inspect.side_effect = [
+            Inspection((), ()),
+            Inspection(("bundle", "apply"), ()),
+        ]
+        b.remote.side_effect = [fail, fail]
+        with (
+            patch("deployment.nodes.sp.run", return_value=Mock(returncode=0)),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            Production.sync(b, "pi", desired, plan)
         b.guarded.assert_called_once_with(
-            ["nix", "copy", "--to", "ssh://ben@pi", "bundle", "apply"], timeout=1800
+            ["nix", "copy", "--to", "ssh://ben@pi", "apply", "bundle"], timeout=1800
         )
-        b.k.assert_not_called()
-        b.remote.side_effect = ["yes", ""]
-        Production.deliver(b, "pi", plan.id, plan)
-        b.k.assert_called_once_with(
+        self.assertEqual(b.k.call_count, 1)
+        b.inspect.side_effect = None
+        b.inspect.return_value = Inspection((), ("web/abc",))
+        b.remote.side_effect = ['["web/abc"]']
+        Production.sync(b, "pi", desired, plan)
+        b.k.assert_called_with(
             "label", "node", "pi", "--overwrite", "workloads.vansleen.dev/web-abc=true"
         )
 
     def test_audit_preserves_good_label(self):
-        entries = {"web": Entry("good", "abc"), "other": Entry("missing", "def")}
-        plan = Plan(
-            {"pi": Runtime("bundle", entries)}, {}, "img", "app", "env", "decl", ()
-        )
-        b = Mock(state=State(None, records={plan.id: plan}))
+        b = Mock()
         b.k.return_value = json.dumps(
             {
                 "metadata": {
@@ -167,71 +180,217 @@ class Tests(unittest.TestCase):
                 }
             }
         )
+        b.inspect.return_value = Inspection((), ("web/abc",))
         b.remote.return_value = '["web/abc"]'
-        Production.audit(b, "pi")
+        Production.sync(b, "pi", helper.Desired({}))
         self.assertEqual(b.k.call_count, 2)
         b.k.assert_called_with(
             "label", "node", "pi", "workloads.vansleen.dev/other-def-"
         )
 
-    def test_recorded_verifying(self):
-        plan = dict(
-            runtime={},
-            policy={},
-            image="pause",
-            apply="app",
-            environment="env",
-            declarative="decl",
-            externalSecrets=[],
+    def test_terminating_mount(self):
+        state = self.go("switch")
+        pod = {
+            "metadata": {"deletionTimestamp": "now"},
+            "spec": {
+                "nodeName": "agent",
+                "volumes": [
+                    {"hostPath": {"path": "/var/lib/k3s-nix/workloads/old/abc"}}
+                ],
+            },
+        }
+        desired = desired_node(state, "agent", "server", pods=[pod])
+        self.assertEqual(desired.mounted, ("old/abc",))
+        self.assertIsNone(desired.deployments[state.current].apply)
+        with patch.object(helper, "prune") as prune:
+            helper.reconcile(desired, None)
+            prune.assert_called_once_with({state.current}, {"old/abc"})
+
+    def test_policy_snapshot(self):
+        state = self.go("switch")
+        plan = replace(
+            state.active.plan,
+            policy={"dns": Policy((), ("server",), verificationTimeoutSeconds=600)},
         )
-        ident = Plan({}, {}, "pause", "app", "env", "decl", ()).id
-        old = dict(
-            schema=1,
-            current=None,
-            previous=None,
-            stable=None,
-            generations=[],
-            records={ident: plan},
-            history=[],
-            pending=dict(
-                phase="verifying",
-                op="switch",
-                id=ident,
-                git="abc",
-                roles=["server"],
-                number=None,
-                keep=3,
+        self.assertEqual(plan.id, state.current)
+        self.lab.failure = "verify"
+        with self.assertRaises(TimeoutError):
+            execute(self.lab, parse(["test"]), (plan, "new-dirty"))
+        self.assertEqual(self.lab.state.active, state.active)
+        self.assertEqual(self.lab.state.pending.attempt.plan, plan)
+        self.assertEqual(self.go("abort-pending"), state)
+        execute(self.lab, parse(["switch"]), (plan, "new"))
+        self.assertEqual(self.lab.state.generations, state.generations)
+        self.assertEqual(self.lab.state.active.plan, plan)
+        self.assertEqual(self.go("rollback").active, state.active)
+
+    def test_pure_decisions(self):
+        state = self.go("switch")
+        self.assertIsInstance(decide(state, parse(["resume"]), ("server",)), Reconcile)
+        self.assertIsInstance(decide(state, parse(["status"]), ()), Status)
+        decision = decide(state, parse(["rollback"]), ("server",))
+        self.assertIsInstance(decision, Activate)
+        with self.assertRaises(RuntimeError):
+            decide(decision.state, parse(["rollback"]), ("server",))
+
+    def test_read_only_status(self):
+        backend = Mock()
+        backend.load.return_value = State(None)
+        execute(backend, parse(["status"]))
+        backend.status.assert_called_once()
+        backend.participants.assert_not_called()
+        backend.save.assert_not_called()
+
+    def test_status_inspects_without_repair(self):
+        b = Mock(
+            state=self.go("switch"),
+            nodes={"server": "server", "agent": "agent"},
+            server="server",
+        )
+        b.get.return_value = {"spec": {"holderIdentity": "holder"}}
+        b.k.return_value = json.dumps(
+            {
+                "items": [
+                    {
+                        "metadata": {"name": "server", "labels": {}},
+                        "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+                    }
+                ]
+            }
+        )
+        b.inspect.return_value = Inspection((), ())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            Production.status(b)
+        self.assertIn("Lease holder: holder", out.getvalue())
+        b.k.assert_called_once_with("get", "nodes", "-o", "json")
+        b.inspect.assert_called_once()
+        b.sync.assert_not_called()
+
+    def test_batched_rollout_and_timeout(self):
+        cluster = Mock()
+        items = [{"kind": "Node", "metadata": {"name": "server", "labels": {}}}]
+        policies = {}
+
+        def owned(name, owner):
+            return {
+                "namespace": "ns",
+                "name": name,
+                "uid": name,
+                "generation": 1,
+                "annotations": {"deployment.kubernetes.io/revision": "1"},
+                "ownerReferences": [{"controller": True, "uid": owner}],
+            }
+
+        for name in ("one", "two"):
+            policies["ns/" + name] = Policy(
+                (), ("server",), verificationTimeoutSeconds=10 if name == "two" else 300
+            )
+            items.extend(
+                [
+                    {
+                        "kind": "Deployment",
+                        "metadata": owned(name, None),
+                        "spec": {"template": {"spec": {"nodeSelector": {}}}},
+                        "status": {
+                            "observedGeneration": 1,
+                            "replicas": 1,
+                            "updatedReplicas": 1,
+                            "readyReplicas": 1,
+                            "availableReplicas": 1,
+                        },
+                    },
+                    {
+                        "kind": "ReplicaSet",
+                        "metadata": owned(name + "-rs", name),
+                        "spec": {"replicas": 1},
+                    },
+                    {
+                        "kind": "Pod",
+                        "metadata": owned(name + "-pod", name + "-rs"),
+                        "spec": {"nodeName": "server"},
+                        "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+                    },
+                ]
+            )
+        plan = Plan(
+            {"server": Runtime("bundle", {})},
+            policies,
+            "pause",
+            "app",
+            "env",
+            "decl",
+            (),
+        )
+        cluster.k.return_value = json.dumps({"items": items})
+        verify(cluster, plan, ("server",))
+        self.assertEqual(cluster.k.call_count, 1)
+        items[-1]["status"] = {
+            "containerStatuses": [
+                {
+                    "name": "web",
+                    "ready": False,
+                    "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+                    "lastState": {"terminated": {"exitCode": 1}},
+                }
+            ]
+        }
+        cluster.k.return_value = json.dumps({"items": items})
+        with (
+            patch("deployment.rollout.time.monotonic", side_effect=[0, 11, 11]),
+            self.assertRaisesRegex(
+                TimeoutError, "(?s)ns/two.*10s.*CrashLoopBackOff.*exit 1"
             ),
-        )
-        state = decode(json.dumps(old))
+        ):
+            verify(cluster, plan, ("server",))
+
+    def test_daemon_history(self):
+        key = "controller-revision-hash"
+        obj = {"metadata": {"uid": "ds"}, "spec": {"template": {"spec": {"x": 2}}}}
+        rev = {
+            "metadata": {
+                "labels": {key: "new"},
+                "ownerReferences": [{"controller": True, "uid": "ds"}],
+            },
+            "data": {"spec": {"template": {"$patch": "replace", "spec": {"x": 2}}}},
+        }
+        pods = [{"metadata": {"labels": {key: k}}} for k in ("old", "new")]
+        self.assertEqual(daemon_candidates(obj, pods, [rev]), pods[1:])
+        obj["spec"]["template"]["spec"]["x"] = 3
+        self.assertEqual(daemon_candidates(obj, pods, [rev]), [])
+
+    def test_recorded_verifying(self):
+        with self.assertRaises(OSError):
+            self.go("switch", fail="apply")
+        raw = json.loads(encode(self.lab.state))
+        self.assertEqual(raw["schema"], 2)
+        raw["pending"]["phase"] = "verifying"
+        state = decode(json.dumps(raw))
         self.assertIsInstance(state.pending, Verifying)
         self.assertIsInstance(state.pending.attempt.operation, Switch)
-        self.assertEqual(state.records[ident].id, ident)
         self.lab.state = state
         self.assertEqual(self.go("resume").stable, 1)
-        self.assertEqual(self.lab.calls, ["server", "apply", "reconcile"])
 
     def test_malformed_state(self):
         with self.assertRaises(OSError):
             self.go("switch", fail="apply")
         raw = json.loads(encode(self.lab.state))
-        for fields in (
-            dict(phase="verified"),
-            dict(op="unknown"),
-            dict(roles=["agent"]),
-            dict(git="abc-dirty"),
-            dict(aborting=True),
-            dict(number=1),
-            dict(keep=0),
-        ):
-            with self.subTest(fields=fields), self.assertRaises(ValueError):
-                decode(json.dumps(raw | {"pending": raw["pending"] | fields}))
-        for fields in (dict(schema=2), dict(records={}), dict(current="missing")):
-            with self.assertRaises(ValueError):
-                decode(json.dumps(raw | fields))
-        next(iter(raw["records"].values()))["apply"] = "changed"
-        with self.assertRaises(ValueError):
-            decode(json.dumps(raw))
+        a = raw["pending"]["attempt"]
+        for target, key, value in [
+            (raw, "schema", 1),
+            (raw["pending"], "phase", "verified"),
+            (a, "roles", ["agent"]),
+            (a["plan"], "apply", "changed"),
+            (a["operation"], "op", "unknown"),
+            (a["operation"], "git", "abc-dirty"),
+            (a["operation"], "keep", 0),
+            (a["operation"], "number", 1),
+        ]:
+            with (
+                self.subTest(key=key),
+                patch.dict(target, {key: value}),
+                self.assertRaises(ValueError),
+            ):
+                decode(json.dumps(raw))
 
     def test_immutable_snapshot(self):
         state = self.go("switch")
@@ -243,6 +402,20 @@ class Tests(unittest.TestCase):
             state.stable = 2
         self.go("switch", "B")
         self.assertEqual(state.stable, 1)
+
+    def test_invalid_committed_history(self):
+        raw = json.loads(encode(self.go("switch")))
+        for key, value in [("history", []), ("stable", 42), ("active", None)]:
+            with self.assertRaises(ValueError):
+                decode(json.dumps(raw | {key: value}))
+
+    def test_apply_summary(self):
+        backend = Mock(server="pi")
+        backend.remote.return_value = "deployment/a unchanged\ndeployment/b unchanged\nservice/c pruned\nwarning: review"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            Production.apply(backend, self.go("switch").active.plan)
+        self.assertIn("2 unchanged, 1 pruned", out.getvalue())
+        self.assertIn("warning: review", out.getvalue())
 
     def test_first_failure_then_test(self):
         with self.assertRaises(TimeoutError):
@@ -334,10 +507,10 @@ class Tests(unittest.TestCase):
 
     def test_participation(self):
         def node(n, status):
-            return dict(
-                metadata=dict(name=n),
-                status=dict(conditions=[dict(type="Ready", status=status)]),
-            )
+            return {
+                "metadata": {"name": n},
+                "status": {"conditions": [{"type": "Ready", "status": status}]},
+            }
 
         roles = {"server": "pi", "agent": "laptop"}
         for ready in ("False", "Unknown"):
@@ -364,30 +537,30 @@ class Tests(unittest.TestCase):
 
     def test_rollout(self):
         labels = {"revision": "B"}
-        obj = dict(
-            metadata=dict(generation=2),
-            spec=dict(template=dict(spec=dict(nodeSelector=labels))),
-            status=dict(
-                observedGeneration=2,
-                updatedReplicas=2,
-                replicas=2,
-                availableReplicas=2,
-                readyReplicas=2,
-                updatedNumberScheduled=2,
-            ),
-        )
+        obj = {
+            "metadata": {"generation": 2},
+            "spec": {"template": {"spec": {"nodeSelector": labels}}},
+            "status": {
+                "observedGeneration": 2,
+                "updatedReplicas": 2,
+                "replicas": 2,
+                "availableReplicas": 2,
+                "readyReplicas": 2,
+                "updatedNumberScheduled": 2,
+            },
+        }
 
         def pod(n):
-            return dict(
-                metadata={},
-                spec=dict(nodeName=n, nodeSelector=labels),
-                status=dict(conditions=[dict(type="Ready", status="True")]),
-            )
+            return {
+                "metadata": {},
+                "spec": {"nodeName": n, "nodeSelector": labels},
+                "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+            }
 
         pods = [pod("pi"), pod("laptop")]
         for policy in (Policy((), (), replicas=2), Policy((), (), daemon=True)):
 
-            def ready():
+            def ready(policy=policy):
                 return complete(obj, policy, {"pi", "laptop"}, pods, labels)
 
             self.assertTrue(ready())
@@ -405,14 +578,14 @@ class Tests(unittest.TestCase):
         key = "deployment.kubernetes.io/revision"
 
         def owned(uid, parent, revision="2", replicas=1):
-            return dict(
-                metadata=dict(
-                    uid=uid,
-                    annotations={key: revision},
-                    ownerReferences=[dict(controller=True, uid=parent)],
-                ),
-                spec=dict(replicas=replicas, nodeName="pi"),
-            )
+            return {
+                "metadata": {
+                    "uid": uid,
+                    "annotations": {key: revision},
+                    "ownerReferences": [{"controller": True, "uid": parent}],
+                },
+                "spec": {"replicas": replicas, "nodeName": "pi"},
+            }
 
         controller = owned("deployment", None)
         new = owned("new", "deployment")

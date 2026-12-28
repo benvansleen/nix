@@ -71,28 +71,28 @@ class Cluster:
         return self.state
 
     def save(self, state: History) -> None:
-        meta = dict(name=HISTORY, namespace=NS)
+        meta = {"name": HISTORY, "namespace": NS}
         if self.rv:
             meta["resourceVersion"] = self.rv
         result = self.put(
-            dict(
-                apiVersion="v1",
-                kind="ConfigMap",
-                metadata=meta,
-                data={"state": encode(state)},
-            )
+            {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": meta,
+                "data": {"state": encode(state)},
+            }
         )
         self.rv = result["metadata"]["resourceVersion"]
         self.state = state
 
     @contextmanager
     def lease(self, recovery: bool = False) -> Generator[None]:
-        lock: Resource = self.get("lease/" + LOCK) or dict(
-            apiVersion="coordination.k8s.io/v1",
-            kind="Lease",
-            metadata=dict(name=LOCK, namespace=NS),
-            spec={},
-        )
+        lock: Resource = self.get("lease/" + LOCK) or {
+            "apiVersion": "coordination.k8s.io/v1",
+            "kind": "Lease",
+            "metadata": {"name": LOCK, "namespace": NS},
+            "spec": {},
+        }
         spec = lock["spec"]
         if spec.get("holderIdentity"):
             age = (
@@ -119,7 +119,7 @@ class Cluster:
                 try:
                     lock["spec"]["renewTime"] = now()
                     lock = self.put(lock)
-                except Exception:
+                except Exception:  # noqa: BLE001 - any renewal failure must stop the writer
                     self.lost.set()
                     return
 
