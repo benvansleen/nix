@@ -5,6 +5,7 @@
     { lib, ... }:
     {
       imports = with self.modules.kubernetes; [
+        ../../deployment/workloads.nix
         cert-manager
         descheduler
         gateway

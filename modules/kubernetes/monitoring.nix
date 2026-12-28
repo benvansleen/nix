@@ -111,6 +111,10 @@ in
         lib.mkIf cfg.enable {
           nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
 
+          workloadControllers = {
+            "${namespace}/grafana".containers = [ grafana.name ];
+            "${namespace}/prometheus".containers = [ prometheus.name ];
+          };
           applications.monitoring = {
             inherit namespace;
             createNamespace = true;

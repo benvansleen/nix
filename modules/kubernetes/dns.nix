@@ -256,6 +256,14 @@ in
         lib.mkIf cfg.enable {
           nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
 
+          workloadControllers."${namespace}/pihole" = {
+            containers = [
+              pihole.name
+              exporter.name
+              unbound.name
+            ];
+            required = true;
+          };
           applications.pihole = {
             inherit namespace;
             createNamespace = true;

@@ -7,7 +7,6 @@ let
   deployment = import ../../../../deployment/plan.nix {
     inherit registry env lib;
     pkgs = hosts.${server}.pkgs;
-    overrides."dns/pihole".required = true;
   };
   generationsToKeep = 10;
 in

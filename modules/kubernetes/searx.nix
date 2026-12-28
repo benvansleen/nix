@@ -130,6 +130,7 @@ in
           lib.mkIf config.modules.searx.enable {
             nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
 
+            workloadControllers."${namespace}/searx".containers = [ searx.name ];
             applications.searx = {
               inherit namespace;
               createNamespace = true;

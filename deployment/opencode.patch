@@ -9,6 +9,17 @@
      package =
        pkgs:
        let
+@@ -143,6 +145,10 @@
+           lib.mkIf cfg.enable {
+             nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
+
++            workloadControllers = lib.listToAttrs (map (node: {
++              name = "${namespace}/opencode-${node}";
++              value = { daemon = true; containers = [ server.name ]; };
++            }) nodes);
+             applications.opencode = {
+               inherit namespace;
+               createNamespace = true;
 @@ -158,10 +160,7 @@
                        template = {
                          metadata.labels = podLabels node;

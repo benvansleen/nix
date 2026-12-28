@@ -85,6 +85,7 @@ in
       volume = "entrypoint-${name}";
     in
     {
+      inherit name;
       nixosModule =
         { pkgs, ... }:
         let
