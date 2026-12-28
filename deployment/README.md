@@ -19,8 +19,28 @@ These commands do not call the deployer. Building may use configured Nix
 builders. The locked private inputs and native ARM and x86 build capacity
 are needed. `runtimeClosure.<hostname>` exposes individual bundles.
 The server environment and declarative packages are available under
-`k3sDeployment`. Review the rendered changes with `nixidy diff .#k3s`
-before applying. Direct `nixidy apply` bypasses the lock and history.
+`k3sDeployment`. Direct `nixidy apply` bypasses the lock and history.
+
+### Compare with the live cluster
+
+```sh
+kubectl config current-context
+nix run .#deploy -- diff
+```
+
+This works before Phase 1. It contacts the selected Kubernetes API using
+your kubeconfig, without SSH, helper identity checks, a Lease or history
+writes. Confirm the context first. It previews the Git-tracked working
+tree, including staged additions. Nix may use configured builders.
+
+The preview runs nixidy's manifest streams through `kubectl diff` with
+the same ownership labels, server-side CRD flags and prune selectors as
+apply. It skips the app-of-apps and refuses arbitrary post-process hooks.
+Exit codes: **0** unchanged, **1** differences, **2** preview error.
+Treat diff output as sensitive. Dry runs need appropriate API permissions.
+New namespaces or CRDs are never persisted, so dependent resources can
+fail validation until their prerequisites exist. This is a point-in-time
+preview; it doesn't stage binaries, change labels or verify rollout health.
 
 ## Migration order
 
@@ -68,6 +88,7 @@ Workloads can read the whole host store. Keep secrets outside it.
 
 | Command | Behaviour |
 | --- | --- |
+| `diff` | Preview live manifest changes and pruning using the current kubectl context. |
 | `test` | Apply live and verify. Accept tracked edits and staged additions. Preserve stable. |
 | `switch` | Require clean Git, apply and verify, promote if different from stable. |
 | `generations` | List retained switches, provenance and current/stable markers. |

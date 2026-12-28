@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from deploy import parse
+from deploy import main, parse
 from deployment import helper
 from deployment.codec import decode, encode
 from deployment.domain import Entry, Plan, Policy, Runtime, State, Switch, Verifying
@@ -95,6 +95,39 @@ class Tests(unittest.TestCase):
         ]:
             with self.assertRaises(SystemExit):
                 parse(argv)
+
+    def test_diff_before_helper_installation(self):
+        with (
+            patch("sys.argv", ["deploy", "diff"]),
+            patch("deploy.Production") as production,
+            patch("deploy.run") as run,
+            patch("deploy.sp.run") as preview,
+        ):
+            for rc, expected in [(0, 0), (1, 1), (2, 2), (-9, 2)]:
+                run.side_effect = ["my context", "/nix/store/preview"]
+                preview.return_value.returncode = rc
+                with self.assertRaises(SystemExit) as exit_code:
+                    main()
+                self.assertEqual(exit_code.exception.code, expected)
+                run.assert_called_with(
+                    "nix",
+                    "build",
+                    "--no-link",
+                    "--print-out-paths",
+                    "--no-update-lock-file",
+                    ".#k3s-diff",
+                    timeout=3600,
+                )
+                preview.assert_called_with(
+                    ["/nix/store/preview", "my context"], check=False
+                )
+            preview.reset_mock()
+            run.side_effect = ["my context", subprocess.CalledProcessError(1, "nix")]
+            with self.assertRaises(SystemExit) as failed:
+                main()
+            self.assertEqual(failed.exception.code, 2)
+            preview.assert_not_called()
+            production.assert_not_called()
 
     def test_helper_rejects_unsafe_paths(self):
         for pattern, value in [

@@ -5,17 +5,26 @@ import os
 import subprocess as sp
 import sys
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
+from deployment.kubernetes import run
 from deployment.nix import preflight, snapshot
 from deployment.nodes import Production
 from deployment.orchestration import execute
 from deployment.transitions import Request
 
 
-def parse(argv: list[str]) -> Request:
+@dataclass(frozen=True)
+class Diff:
+    pass
+
+
+def parse(argv: list[str]) -> Request | Diff:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser(
+        "diff", help="Preview manifests and pruning against the current kubectl context"
+    )
     for name in ("test", "generations", "resume", "abort-pending", "status"):
         commands.add_parser(name)
     commands.add_parser("switch").add_argument(
@@ -28,6 +37,8 @@ def parse(argv: list[str]) -> Request:
     rollback.add_argument("number", type=int, nargs="?")
     rollback.add_argument("--previous", action="store_true")
     args = parser.parse_args(argv)
+    if args.command == "diff":
+        return Diff()
     if getattr(args, "previous", False) and args.number is not None:
         parser.error("choose a number or --previous")
     if not hasattr(args, "keep"):
@@ -42,9 +53,38 @@ def parse(argv: list[str]) -> Request:
     )
 
 
+def diff() -> int:
+    # Available before the helper is installed. Never acquire a Lease, contact
+    # the SSH backend or build the runtime bundles just to inspect manifests.
+    try:
+        context = run("kubectl", "config", "current-context")
+        if not context:
+            raise ValueError("no current kubectl context")
+        print(
+            f"Previewing against {context} (server dry run; no changes applied)",
+            flush=True,
+        )
+        program = run(
+            "nix",
+            "build",
+            "--no-link",
+            "--print-out-paths",
+            "--no-update-lock-file",
+            ".#k3s-diff",
+            timeout=3600,
+        )
+        result = sp.run([program, context], check=False)
+        return result.returncode if result.returncode in (0, 1) else 2
+    except (ValueError, OSError, sp.SubprocessError) as exc:
+        print(exc, file=sys.stderr)
+        return 2
+
+
 def main() -> None:
     started = time.monotonic()
     args = parse(sys.argv[1:])
+    if isinstance(args, Diff):
+        sys.exit(diff())
     building = args.command in ("test", "switch")
     rev = preflight(args.command) if building else None
     backend = Production()

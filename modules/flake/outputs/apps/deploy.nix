@@ -1,4 +1,9 @@
-{ self, lib, ... }:
+{
+  self,
+  inputs,
+  lib,
+  ...
+}:
 let
   registry = import ../../../../deployment/registry.nix { inherit self lib; };
   inherit (registry) server hosts;
@@ -39,6 +44,15 @@ in
       checks.deployment-registry =
         assert import ../../../../deployment/registry-test.nix { inherit lib; };
         pkgs.runCommand "deployment-registry" { } "touch $out";
+      checks.deployment-diff = import ../../../../deployment/diff-test.nix { inherit inputs lib pkgs; };
+      packages.k3s-diff = import ../../../../deployment/diff.nix {
+        inherit
+          inputs
+          pkgs
+          env
+          lib
+          ;
+      };
       packages.k3s-plan = pkgs.writeText "k3s-plan.json" (
         builtins.toJSON {
           plan = deployment.spec;
