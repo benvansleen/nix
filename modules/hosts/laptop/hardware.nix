@@ -91,7 +91,10 @@
           # SDDM's PAM service substacks `login`, so this also covers
           # graphical login (and tty login).
           login.fprintAuth = true;
-          hyprlock.fprintAuth = true;
+          hyprlock = {
+            fprintAuth = true;
+            rules.auth.fprintd.settings.timeout = -1;
+          };
           sudo.fprintAuth = true;
           polkit-1.fprintAuth = true;
         };
