@@ -25,7 +25,9 @@
 
   flake-file.tack = {
     allFollow = {
+      crane = "crane";
       flake-parts = "flake-parts";
+      flake-utils = "flake-utils";
       git-hooks = [
         "git-hooks"
         "pre-commit"
@@ -37,6 +39,8 @@
         "nixpkgs-lib"
       ];
       nixpkgs-stable = "nixpkgs-stable";
+      nix-kube-generators = "nix-kube-generators";
+      systems = "default";
       treefmt-nix = "treefmt-nix";
     };
     omitInputs = [ "flake-compat" ];
