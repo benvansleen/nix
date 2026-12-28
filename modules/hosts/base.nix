@@ -78,6 +78,8 @@
           };
         };
 
+        programs.tack.enable = true;
+
         networking = {
           hostName = config.machine.name;
           firewall = {

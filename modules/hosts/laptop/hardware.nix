@@ -2,9 +2,9 @@
 
 {
   flake-file.inputs = {
-    nixos-hardware.url = "github:nixos/nixos-hardware";
+    nixos-hardware.url = "gh:nixos/nixos-hardware";
     libfprint = {
-      url = "github:vojtapl/libfprint";
+      url = "gh:vojtapl/libfprint";
       flake = false;
     };
   };

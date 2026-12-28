@@ -1,7 +1,7 @@
 { inputs, ... }:
 
 {
-  flake-file.inputs.nixos-hardware.url = "github:nixos/nixos-hardware";
+  flake-file.inputs.nixos-hardware.url = "gh:nixos/nixos-hardware";
 
   flake.modules.nixos.desktop-hardware =
     {

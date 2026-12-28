@@ -1,15 +1,7 @@
 { inputs, ... }:
 
 {
-  flake-file.inputs = {
-    git-hooks = {
-      url = "github:cachix/git-hooks.nix";
-      inputs = {
-        flake-compat.follows = "flake-compat";
-        nixpkgs.follows = "nixpkgs";
-      };
-    };
-  };
+  flake-file.inputs.git-hooks.url = "gh:cachix/git-hooks.nix";
 
   imports = [
     inputs.git-hooks.flakeModule
@@ -34,7 +26,10 @@
             enable = true;
             settings = {
               config = "statix.toml";
-              ignore = [ "_generated" ];
+              ignore = [
+                "_generated"
+                ".tack/*"
+              ];
             };
           };
           treefmt = {

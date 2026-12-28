@@ -1,35 +1,71 @@
-{ inputs, ... }:
+{
+  inputs,
+  config,
+  lib,
+  ...
+}:
 
 {
-  flake-file.nixConfig = {
-    extra-substituters = [
-      "https://nix-community.cachix.org"
-    ];
-    extra-trusted-public-keys = [
-      "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
-    ];
-  };
+  systems = lib.mkDefault lib.systems.flakeExposed;
 
   flake-file.inputs = {
-    nixpkgs.url = "https://flakehub.com/f/determinatesystems/nixpkgs-weekly/0.1";
-    nixpkgs-stable.url = "github:nixos/nixpkgs/nixos-26.05";
-    flake-file.url = "github:vic/flake-file";
-    systems.url = "github:nix-systems/default";
-    home-manager = {
-      url = "github:nix-community/home-manager";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-    flake-compat = {
-      url = "github:nixos/flake-compat";
-      flake = false;
-    };
-    gitignore = {
-      url = "github:hercules-ci/gitignore";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    nixpkgs.url = "flakehub:determinatesystems/nixpkgs-weekly/0.1";
+    nixpkgs-stable.url = "gh:nixos/nixpkgs/nixos-26.05";
+    flake-file.url = "gh:denful/flake-file";
+    flake-parts.url = "gh:hercules-ci/flake-parts";
+    home-manager.url = "gh:nix-community/home-manager";
+    import-tree.url = "gh:denful/import-tree";
+
   };
 
-  imports = [
-    inputs.flake-file.flakeModules.dendritic
+  imports = with inputs; [
+    flake-file.flakeModules.tack
+    flake-parts.flakeModules.modules
   ];
+
+  flake-file.tack = {
+    allFollow = {
+      flake-parts = "flake-parts";
+      git-hooks = [
+        "git-hooks"
+        "pre-commit"
+        "pre-commit-hooks"
+      ];
+      home-manager = "home-manager";
+      nixpkgs = [
+        "nixpkgs"
+        "nixpkgs-lib"
+      ];
+      nixpkgs-stable = "nixpkgs-stable";
+      treefmt-nix = "treefmt-nix";
+    };
+    omitInputs = [ "flake-compat" ];
+    shorturls = {
+      flakehub = "https://flakehub.com/f/{path}";
+      gh = "github:{path}";
+      gh-private = "git+ssh://git@github.com/{path}";
+      sourcehut = "git+https://git.sr.ht/~{path}";
+    };
+
+    ## do not automatically update inputs on write-lock
+    package =
+      pkgs:
+      pkgs.writeShellApplication {
+        name = "tack";
+        text = /* sh */ ''
+          if [ "''${1:-}" = update ]; then
+            echo "warning: tack update stubbed; pins.toml regenerated, lock untouched" >&2
+            exit 0
+          fi
+          exec ${pkgs.tack}/bin/tack "$@"
+        '';
+      };
+  };
+
+  perSystem =
+    { pkgs, ... }:
+    {
+      packages.write-lock = config.flake-file.apps.write-lock pkgs;
+      checks.check-tack = config.flake-file.check-tack pkgs;
+    };
 }

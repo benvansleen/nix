@@ -1,10 +1,7 @@
 { self, ... }:
 
 {
-  flake-file.inputs.disko = {
-    url = "github:nix-community/disko";
-    inputs.nixpkgs.follows = "nixpkgs";
-  };
+  flake-file.inputs.disko.url = "gh:nix-community/disko";
 
   flake.modules.nixos.pi-disk = {
     config = {

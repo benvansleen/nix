@@ -1,14 +1,7 @@
 { inputs, self, ... }:
 
 {
-  flake-file.inputs.nixos-cli = {
-    url = "github:nix-community/nixos-cli";
-    inputs = {
-      flake-compat.follows = "flake-compat";
-      flake-parts.follows = "flake-parts";
-      nixpkgs.follows = "nixpkgs";
-    };
-  };
+  flake-file.inputs.nixos-cli.url = "gh:nix-community/nixos-cli";
 
   flake.modules.nixos.nixosCli = {
     imports = [ inputs.nixos-cli.nixosModules.nixos-cli ];

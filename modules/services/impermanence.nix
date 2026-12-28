@@ -1,13 +1,7 @@
 { inputs, self, ... }:
 
 {
-  flake-file.inputs.impermanence = {
-    url = "github:nix-community/impermanence";
-    inputs = {
-      home-manager.follows = "home-manager";
-      nixpkgs.follows = "nixpkgs";
-    };
-  };
+  flake-file.inputs.impermanence.url = "gh:nix-community/impermanence";
 
   flake = {
     modules.nixos.impermanence =

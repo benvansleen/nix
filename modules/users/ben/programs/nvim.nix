@@ -3,18 +3,14 @@
 {
   flake-file.inputs = {
     nvim = {
-      url = "github:benvansleen/nvim";
+      url = "gh:benvansleen/nvim";
       # url = "path:/home/ben/.config/nvim";
-      inputs = {
-        nixpkgs.follows = "nixpkgs";
-        flake-parts.follows = "flake-parts";
-        git-hooks.follows = "git-hooks";
-        treefmt-nix.follows = "treefmt-nix";
-      };
     };
     fennel-ls-docset = {
       url = "https://git.sr.ht/~micampe/fennel-ls-nvim-docs/blob/main/nvim.lua";
       flake = false;
+      tackType = "fixed";
+      unpack = "file";
     };
   };
 

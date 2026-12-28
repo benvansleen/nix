@@ -2,14 +2,8 @@
 
 {
   flake-file.inputs = {
-    nixidy = {
-      url = "github:arnarg/nixidy";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-    nixhelm = {
-      url = "github:farcaller/nixhelm";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    nixidy.url = "gh:arnarg/nixidy";
+    nixhelm.url = "gh:farcaller/nixhelm";
   };
 
   perSystem =

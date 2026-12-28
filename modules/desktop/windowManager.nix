@@ -1,13 +1,7 @@
 { inputs, self, ... }:
+
 {
-  flake-file.inputs.hyprbar = {
-    url = "github:benvansleen/hyprbar";
-    inputs = {
-      nixpkgs.follows = "nixpkgs";
-      pre-commit-hooks.follows = "git-hooks";
-      systems.follows = "systems";
-    };
-  };
+  flake-file.inputs.hyprbar.url = "gh:benvansleen/hyprbar";
 
   flake.modules.homeManager.windowManager =
     {
