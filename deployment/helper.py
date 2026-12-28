@@ -5,7 +5,9 @@ import os
 import re
 import subprocess as sp
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 ROOT = Path("/nix/var/nix/gcroots/k3s")
 DATA = Path("/var/lib/k3s-nix")
@@ -40,7 +42,9 @@ def closure(*paths: str) -> set[str]:
     return registered
 
 
-def valid(rel: Path, expected: str | None = None) -> bool:
+def valid(
+    rel: Path, expected: str | None = None, registered: set[str] | None = None
+) -> bool:
     pin = ROOT / "workloads" / rel
     public = PUBLIC / rel
     if not pin.is_symlink() or not public.is_symlink():
@@ -53,7 +57,8 @@ def valid(rel: Path, expected: str | None = None) -> bool:
     ):
         return False
     try:
-        closure(target)
+        if registered is None or target not in registered:
+            closure(target)
         return os.access(public / "run", os.X_OK)
     except (FileNotFoundError, sp.CalledProcessError):
         return False
@@ -73,7 +78,7 @@ def stage(ident: str, bundle: str, entries: dict[str, str], apply: str | None) -
         closure(apply)
     for rel, target in entries.items():
         link(PUBLIC / rel, target)
-        if not valid(Path(rel), target):
+        if not valid(Path(rel), target, registered):
             raise RuntimeError(f"invalid entrypoint {rel}")
 
 
@@ -86,6 +91,91 @@ def prune(ids: set[str], keep: set[str]) -> None:
         for p in directory.glob("*"):
             if p.is_symlink() and p.name not in ids:
                 p.unlink()
+
+
+@dataclass(frozen=True)
+class Bundle:
+    bundle: str
+    entries: dict[str, str]
+    apply: str | None
+
+    @property
+    def paths(self) -> tuple[str, ...]:
+        return (self.bundle, self.apply) if self.apply else (self.bundle,)
+
+
+@dataclass(frozen=True)
+class Desired:
+    deployments: dict[str, Bundle]
+    mounted: tuple[str, ...] = ()
+    cleanup: bool = False
+
+    @property
+    def entries(self) -> dict[str, str]:
+        result: dict[str, str] = {}
+        for b in self.deployments.values():
+            for key, path in b.entries.items():
+                if result.setdefault(key, path) != path:
+                    raise ValueError(f"conflicting revision {key}")
+        return result
+
+    def validate(self, server: bool) -> None:
+        for ident, b in self.deployments.items():
+            checked(ID, ident)
+            if bool(b.apply) != server:
+                raise ValueError("wrong node role")
+            for path in b.paths:
+                checked(STORE, path)
+        for rel, target in self.entries.items():
+            checked(NAME + "/" + REV, rel)
+            checked(STORE, target)
+        for rel in self.mounted:
+            checked(NAME + "/" + REV, rel)
+        if self.cleanup and not self.deployments:
+            raise ValueError("refusing cleanup without history")
+
+
+def inspect(desired: Desired) -> dict[str, list[str]]:
+    entries = desired.entries
+    paths = {p for b in desired.deployments.values() for p in b.paths}
+    published = {
+        str(p.relative_to(PUBLIC)) for p in PUBLIC.glob("*/*") if p.is_symlink()
+    }
+    return dict(
+        missing=sorted(p for p in paths if not Path(p).exists()),
+        valid=sorted(k for k in published if valid(Path(k), entries.get(k))),
+    )
+
+
+def reconcile(desired: Desired, required: str | None) -> list[str]:
+    verified: set[str] = set()
+    if required and required not in desired.deployments:
+        raise ValueError("missing candidate")
+    for ident, b in desired.deployments.items():
+        if ident != required and any(not Path(p).exists() for p in b.paths):
+            continue
+        try:
+            stage(ident, b.bundle, b.entries, b.apply)
+        except (FileNotFoundError, sp.CalledProcessError) as exc:
+            if ident == required:
+                raise
+            print(f"Retained bundle {ident[:12]} unavailable: {exc}", file=sys.stderr)
+            continue
+        verified.update(b.entries)
+    if desired.cleanup:
+        prune(set(desired.deployments), set(desired.entries).union(desired.mounted))
+    return sorted(verified)
+
+
+def request(req: dict[str, Any], server: bool) -> Desired:
+    raw = req["desired"]
+    desired = Desired(
+        {k: Bundle(**v) for k, v in raw["deployments"].items()},
+        tuple(raw["mounted"]),
+        raw["cleanup"],
+    )
+    desired.validate(server)
+    return desired
 
 
 def main() -> None:
@@ -103,7 +193,7 @@ def main() -> None:
     server = sys.argv[1] == "server"
     req = json.load(sys.stdin)
     action = req["action"]
-    if action == "identity" and server:
+    if action == "inspect" and server and req.get("identity"):
         sp.run(
             [
                 "kubectl",
@@ -115,7 +205,14 @@ def main() -> None:
             ],
             check=True,
         )
-    elif action == "check":
+    elif action == "inspect" or action == "reconcile":
+        desired = request(req, server)
+        if action == "reconcile":
+            print(json.dumps(reconcile(desired, req.get("required"))))
+            return
+        if not req.get("image"):
+            print(json.dumps(inspect(desired)))
+            return
         sp.run(["systemctl", "is-active", "--quiet", "k3s.service"], check=True)
         image = checked(r"[a-z0-9][a-zA-Z0-9./:_-]+", req["image"])
         sp.run(
@@ -129,28 +226,7 @@ def main() -> None:
             stdout=sp.DEVNULL,
             check=True,
         )
-    elif action == "audit":
-        print(
-            json.dumps(
-                [
-                    name
-                    for name, target in req["entries"].items()
-                    if valid(
-                        Path(checked(NAME + "/" + REV, name)), checked(STORE, target)
-                    )
-                ]
-            )
-        )
-    elif action == "present":
-        paths = [checked(STORE, p) for p in req["paths"]]
-        print("yes" if all(Path(p).exists() for p in paths) else "no")
-    elif action == "stage":
-        apply = checked(STORE, req["apply"]) if server else None
-        entries = {
-            checked(NAME + "/" + REV, k): checked(STORE, v)
-            for k, v in req["entries"].items()
-        }
-        stage(checked(ID, req["id"]), checked(STORE, req["bundle"]), entries, apply)
+        print(json.dumps(inspect(desired)))
     elif action == "apply" and server:
         path = checked(STORE, req["apply"])
         if os.readlink(
@@ -158,11 +234,6 @@ def main() -> None:
         ) != path or not path.endswith("-k3s-apply"):
             raise ValueError("apply package is not pinned for this deployment")
         os.execv(path, [path])
-    elif action == "prune":
-        ids = {checked(ID, i) for i in req["ids"]}
-        if not ids:
-            raise ValueError("refusing cleanup without history")
-        prune(ids, {checked(NAME + "/" + REV, k) for k in req["keep"]})
     else:
         raise ValueError("unsupported operation on this node")
 
