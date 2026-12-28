@@ -72,7 +72,6 @@
           dig
         ];
 
-        services.openssh.enable = true;
         networking.wireless.enable = false;
 
         system.stateVersion = "23.11";

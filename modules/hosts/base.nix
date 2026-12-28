@@ -111,7 +111,14 @@
         services = {
           dbus.implementation = "broker";
           fstrim.enable = true;
-          openssh.settings.PermitRootLogin = "no";
+          openssh = {
+            enable = lib.mkDefault false;
+            settings = {
+              PermitRootLogin = "no";
+              PasswordAuthentication = false;
+              KbdInteractiveAuthentication = false;
+            };
+          };
           pipewire = {
             enable = true;
             alsa.enable = true;

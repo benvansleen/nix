@@ -65,11 +65,6 @@ in
               bandwhich
               rom
             ];
-
-            file.".ssh/config".text = ''
-              IdentityFile ${dirs.root}/.ssh/master
-              UpdateHostKeys no
-            '';
           };
 
           xdg = {

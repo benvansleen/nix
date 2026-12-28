@@ -8,7 +8,10 @@
   # argument 'nixpkgs'". The pinned older base16 works as-is; drop this pin
   # and the follows override once tack passes lock-only follows inputs.
   flake-file.inputs = {
-    base16.url = "gh:SenchoPens/base16.nix";
+    base16 = {
+      url = "gh:SenchoPens/base16.nix";
+      frozen = true;
+    };
     # Via the GitHub mirror: gitlab.gnome.org returns HTTP 406 here for
     # both archive-API and git-protocol fetches. The revision is derived
     # from stylix's own lock so it tracks stylix bumps automatically; the

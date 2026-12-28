@@ -11,11 +11,15 @@ gh-private = "git+ssh://git@github.com/{path}"
 sourcehut = "git+https://git.sr.ht/~{path}"
 
 [all_follow]
+crane = "crane"
 flake-parts = "flake-parts"
+flake-utils = "flake-utils"
 git-hooks = ["git-hooks", "pre-commit", "pre-commit-hooks"]
 home-manager = "home-manager"
+nix-kube-generators = "nix-kube-generators"
 nixpkgs = ["nixpkgs", "nixpkgs-lib"]
 nixpkgs-stable = "nixpkgs-stable"
+systems = "default"
 treefmt-nix = "treefmt-nix"
 
 [omit_inputs]
@@ -23,6 +27,7 @@ names = ["flake-compat"]
 
 [inputs.base16]
 url = "gh:SenchoPens/base16.nix"
+frozen = true
 
 [inputs.centerpiece]
 url = "gh:friedow/centerpiece"

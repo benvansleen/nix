@@ -95,14 +95,6 @@
             };
           };
 
-          openssh = {
-            enable = true;
-            settings = {
-              PasswordAuthentication = false;
-              KbdInteractiveAuthentication = false;
-            };
-          };
-
           irqbalance.enable = false;
         };
 
