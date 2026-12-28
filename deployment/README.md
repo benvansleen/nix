@@ -1,0 +1,94 @@
+# Deploying the k3s environment
+
+Run from the repository root. **Do not switch nodes straight to the branch
+tip during migration.** The final NixOS module removes the old store views.
+Back up application data and the k3s datastore before rollout. A rollback
+restores the recorded manifests and binaries, including charts and CRDs;
+it cannot reverse volume writes, schema migrations or cluster resets.
+
+## Review without deploying
+
+```sh
+nix develop .#deployment -c pyright
+nix develop .#deployment -c python3 -B -m unittest test_deploy
+nix eval --json .#k3sDeployment.spec
+nix build --no-link .#k3s-plan
+```
+
+These commands do not call the deployer. Building may use configured Nix
+builders. The locked private inputs and native ARM and x86 build capacity
+are needed. `runtimeClosure.<hostname>` exposes individual bundles.
+The server environment and declarative packages are available under
+`k3sDeployment`. Review the rendered changes with `nixidy diff .#k3s`
+before applying. Direct `nixidy apply` bypasses the lock and history.
+
+## Migration order
+
+1. Integrate the two helper commits through `03c736a` into the **currently
+   deployed OS sources** first. Preserve local modules, pinned package inputs
+   and the old `/etc/k3s-nix` targets. Confirm the view paths still match
+   live pods. Switch this transitional generation on **every** node. It
+   installs the `k3s-nix` helper, its scoped sudo rule and persistent
+   `/var/lib/k3s-nix`. Keep this generation available for recovery.
+2. Integrate the rest of this branch for workload deployment. If your tree
+   includes the separate OpenCode Kubernetes module, first apply
+   `git apply deployment/opencode.patch` and commit that adaptation. It
+   preserves per-node pinning, removes old store-view overrides and permits
+   the startup script to populate its root filesystem. The module itself is
+   absent from this branch's base. Check the diff for unexpected removals.
+   Build and review the plan. **Leave the transitional OS running.** Run a
+   clean `nix run .#deploy -- switch` to establish the first stable generation.
+   There is no automatic rollback and no earlier recorded target on first
+   deployment. Keep the original manifest source available for manual
+   recovery if initial activation fails.
+3. Verify all workloads, including any deferred nodes. Check for legacy
+   mounts, including terminating pods and old controller templates:
+
+   ```sh
+   kubectl get pods,deploy,ds,rs,sts -A -o json | jq -r '
+     .items[] | select(any(.. | objects | .hostPath?.path? // empty;
+       startswith("/etc/k3s-nix/"))) | [.kind,.metadata.namespace,.metadata.name] | @tsv'
+   ```
+
+   Keep the views until no live pod or controller that can still create
+   legacy pods needs them. Old scaled-down ReplicaSets may remain in rollout
+   history. Only then switch the final OS generations. Restore the transitional
+   OS before any return to legacy manifests.
+
+## Operations
+
+The app expects an administrator's active kubectl context. It compares the
+`kube-system` UID with the server's local API before writing anything. It
+uses noninteractive SSH as `ben` to node hostnames, including the local host
+if it participates. Configure host keys, Nix daemon trust and SSH access
+first. The helper runs through `sudo -n` with a fixed command and a clean
+environment. Trusted administrators control the recorded apply program.
+Workloads can read the whole host store. Keep secrets outside it.
+
+`nix run .#deploy --` takes one of:
+
+| Command | Behaviour |
+| --- | --- |
+| `test` | Apply live and verify. Accept tracked edits and staged additions. Preserve stable. |
+| `switch` | Require clean Git, apply and verify, promote if different from stable. |
+| `generations` | List retained switches, provenance and current/stable markers. |
+| `rollback` | Restore stable. `rollback N` also selects generation N; `rollback --previous` restores the previous activation. |
+| `resume` | Retry recorded work, including an interrupted abort, or reconcile committed state. |
+| `abort-pending` | Reapply and verify current before clearing pending. Requires a current deployment. |
+
+All apply modes can prune resources. Change `generationsToKeep` (default
+10) or `overrides."namespace/controller"` in `modules/flake/outputs/apps/deploy.nix`.
+The per-controller options are `required` and `verificationTimeoutSeconds`
+(defaults false and 300). Only Pi-hole requires available capacity. Existing
+HTTP/TCP readiness probes run on the candidate pods. Helm releases are
+applied with the environment; rollout checks cover Nix workloads.
+
+Inspect `kube-system/deployment-history` (ConfigMap, `data.state`) and
+`kube-system/deployment-lock` (Lease) after a failure. Never remove them to
+force progress. After lease expiry, verify the previous deployer and remote
+commands have stopped before explicit recovery. A failed test verification
+can be replaced by another test. A failed switch can be resumed, aborted
+or rolled back. An interrupted apply requires resume or abort. If a node
+was offline, reapply or use `resume` after it returns. Missing dirty
+artifacts cannot be rebuilt from Git. Before reusing a hostname, remove
+the old Node object so it cannot confer stale scheduling labels.

@@ -1,0 +1,469 @@
+import contextlib
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from deploy import parse
+from deployment import helper
+from deployment.codec import decode, encode
+from deployment.domain import Entry, Plan, Policy, Runtime, State, Switch, Verifying
+from deployment.helper import link
+from deployment.nix import preflight as build
+from deployment.nodes import Production, candidate_pods, complete, eligible
+from deployment.orchestration import checks, execute
+
+
+class Memory:
+    def __init__(self):
+        self.state = State(None)
+        self.failure = None
+        self.roles = ["server", "agent"]
+        self.calls = []
+
+    def load(self):
+        return decode(encode(self.state))
+
+    def save(self, state):
+        self.state = decode(encode(state))
+        if not state.pending and self.failure == "commit":
+            raise OSError("response lost")
+
+    def participants(self):
+        return tuple(self.roles)
+
+    def stage(self, role, ident, plan):
+        self.calls.append(role)
+        if self.failure == role:
+            raise OSError("stage failed")
+        if self.failure == "offline":
+            self.roles = ("server",)
+
+    def apply(self, plan):
+        self.calls.append("apply")
+        if self.failure == "apply":
+            raise OSError("apply interrupted")
+
+    def gate(self, plan, roles):
+        if self.failure == "gate":
+            raise RuntimeError("missing label")
+
+    def verify(self, plan, roles):
+        if self.failure == "verify":
+            raise TimeoutError()
+
+    def reconcile(self, state, roles):
+        self.calls.append("reconcile")
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.lab = Memory()
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+
+    def go(self, command, version="A", fail=None):
+        plan = Plan(
+            {"server": Runtime("bundle", {})},
+            {"dns": Policy((), ("server",), required=True)},
+            "image",
+            version,
+            "env",
+            "decl",
+            (),
+        )
+        self.lab.failure = fail
+        execute(self.lab, parse(command.split()), (plan, version))
+        return self.lab.state
+
+    def test_args(self):
+        for argv in [
+            [],
+            ["rollback", "--previous", "3"],
+            ["switch", "--generations-to-keep", "0"],
+        ]:
+            with self.assertRaises(SystemExit):
+                parse(argv)
+
+    def test_helper_rejects_unsafe_paths(self):
+        for pattern, value in [
+            (helper.ID, "../"),
+            (helper.NAME, "a/b"),
+            (helper.REV, "../bin"),
+            (helper.STORE, "/nix/store/" + 32 * "a" + "-ok/../../bad"),
+        ]:
+            with self.assertRaises(ValueError):
+                helper.checked(pattern, value)
+
+    def test_root_before_verification_and_prune(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            bundle = root / "bundle"
+            bundle.mkdir()
+            entry = root / "entry"
+            entry.mkdir()
+            (entry / "run").symlink_to("/bin/sh")
+            (bundle / "store-paths").write_text(str(entry) + "\n")
+            self.enterContext(patch.object(helper, "PUBLIC", root / "published"))
+            self.enterContext(patch.object(helper, "ROOT", root / "roots"))
+            self.enterContext(patch.object(helper, "STORE", r".+/entry"))
+            reg = self.enterContext(patch.object(helper, "closure", return_value=set()))
+            with self.assertRaises(RuntimeError):
+                helper.stage("one", str(bundle), {"web/abc": str(entry)}, None)
+            self.assertTrue((helper.ROOT / "workloads/web/abc").is_symlink())
+            self.assertFalse((helper.PUBLIC / "web/abc").is_symlink())
+            reg.return_value = {str(entry)}
+            helper.stage("one", str(bundle), {"web/abc": str(entry)}, None)
+            helper.prune({"two"}, {"web/abc"})
+            self.assertTrue(helper.valid(Path("web/abc")))
+            helper.prune({"two"}, set())
+            self.assertFalse((helper.PUBLIC / "web/abc").is_symlink())
+            self.assertFalse((helper.ROOT / "workloads/web/abc").is_symlink())
+
+    def test_delivery_retries_before_label(self):
+        plan = Plan(
+            {"pi": Runtime("bundle", {"web": Entry("path", "abc")})},
+            {},
+            "img",
+            "apply",
+            "env",
+            "decl",
+            (),
+            server="pi",
+        )
+        b = Mock(server="pi")
+        fail = subprocess.CalledProcessError(1, "stage")
+        b.remote.side_effect = ["yes", fail, fail]
+        with patch("deployment.nodes.sp.run", return_value=Mock(returncode=0)):
+            with self.assertRaises(subprocess.CalledProcessError):
+                Production.deliver(b, "pi", plan.id, plan)
+        b.guarded.assert_called_once_with(
+            ["nix", "copy", "--to", "ssh://ben@pi", "bundle", "apply"], timeout=1800
+        )
+        b.k.assert_not_called()
+        b.remote.side_effect = ["yes", ""]
+        Production.deliver(b, "pi", plan.id, plan)
+        b.k.assert_called_once_with(
+            "label", "node", "pi", "--overwrite", "workloads.vansleen.dev/web-abc=true"
+        )
+
+    def test_audit_preserves_good_label(self):
+        entries = {"web": Entry("good", "abc"), "other": Entry("missing", "def")}
+        plan = Plan(
+            {"pi": Runtime("bundle", entries)}, {}, "img", "app", "env", "decl", ()
+        )
+        b = Mock(state=State(None, records={plan.id: plan}))
+        b.k.return_value = json.dumps(
+            {
+                "metadata": {
+                    "labels": {
+                        "workloads.vansleen.dev/web-abc": "true",
+                        "workloads.vansleen.dev/other-def": "true",
+                    }
+                }
+            }
+        )
+        b.remote.return_value = '["web/abc"]'
+        Production.audit(b, "pi")
+        self.assertEqual(b.k.call_count, 2)
+        b.k.assert_called_with(
+            "label", "node", "pi", "workloads.vansleen.dev/other-def-"
+        )
+
+    def test_recorded_verifying(self):
+        plan = dict(
+            runtime={},
+            policy={},
+            image="pause",
+            apply="app",
+            environment="env",
+            declarative="decl",
+            externalSecrets=[],
+        )
+        ident = Plan({}, {}, "pause", "app", "env", "decl", ()).id
+        old = dict(
+            schema=1,
+            current=None,
+            previous=None,
+            stable=None,
+            generations=[],
+            records={ident: plan},
+            history=[],
+            pending=dict(
+                phase="verifying",
+                op="switch",
+                id=ident,
+                git="abc",
+                roles=["server"],
+                number=None,
+                keep=3,
+            ),
+        )
+        state = decode(json.dumps(old))
+        self.assertIsInstance(state.pending, Verifying)
+        self.assertIsInstance(state.pending.attempt.operation, Switch)
+        self.assertEqual(state.records[ident].id, ident)
+        self.lab.state = state
+        self.assertEqual(self.go("resume").stable, 1)
+        self.assertEqual(self.lab.calls, ["server", "apply", "reconcile"])
+
+    def test_malformed_state(self):
+        with self.assertRaises(OSError):
+            self.go("switch", fail="apply")
+        raw = json.loads(encode(self.lab.state))
+        for fields in (
+            dict(phase="verified"),
+            dict(op="unknown"),
+            dict(roles=["agent"]),
+            dict(git="abc-dirty"),
+            dict(aborting=True),
+            dict(number=1),
+            dict(keep=0),
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                decode(json.dumps(raw | {"pending": raw["pending"] | fields}))
+        for fields in (dict(schema=2), dict(records={}), dict(current="missing")):
+            with self.assertRaises(ValueError):
+                decode(json.dumps(raw | fields))
+        next(iter(raw["records"].values()))["apply"] = "changed"
+        with self.assertRaises(ValueError):
+            decode(json.dumps(raw))
+
+    def test_immutable_snapshot(self):
+        state = self.go("switch")
+        with self.assertRaises(TypeError):
+            state.records[state.current] = None
+        with self.assertRaises(TypeError):
+            state.records[state.current].policy["dns"] = None
+        with self.assertRaises(AttributeError):
+            state.stable = 2
+        self.go("switch", "B")
+        self.assertEqual(state.stable, 1)
+
+    def test_first_failure_then_test(self):
+        with self.assertRaises(TimeoutError):
+            self.go("test", fail="verify")
+        self.assertIsNone(self.go("test", "B").stable)
+        with self.assertRaises(ValueError):
+            self.go("rollback")
+        self.assertIsNone(self.go("switch", "B").previous)
+        self.assertEqual(self.lab.state.stable, 1)
+
+    def test_generations(self):
+        for i in range(1, 12):
+            s = self.go("switch", str(i))
+        self.assertEqual([x.number for x in s.generations], list(range(2, 12)))
+        self.assertEqual(len(s.records), 10)
+        with self.assertRaises(ValueError):
+            self.go("rollback 1")
+        self.go("rollback 7")
+        self.go("test", "temp")
+        self.assertEqual(self.go("rollback").current, s.generation(7).id)
+        self.assertEqual(self.go("switch", "7").stable, 7)
+        self.assertEqual(self.go("switch", "new").stable, 12)
+
+    def test_small_retention(self):
+        for v in "ABC":
+            self.go("switch --generations-to-keep 2", v)
+        for v in "DEF":
+            s = self.go("test", v)
+        self.assertEqual(len(s.records), 4)
+        self.assertEqual(s.stable, 3)
+        self.assertEqual(self.go("rollback --previous").current, s.previous)
+        self.assertEqual(self.lab.state.stable, 3)
+
+    def test_same_id_reconciles(self):
+        original = self.go("switch")
+        self.lab.calls.clear()
+        self.assertEqual(self.go("switch"), original)
+        self.assertEqual(self.lab.calls, ["server", "agent", "apply", "reconcile"])
+        with self.assertRaises(TimeoutError):
+            self.go("switch", fail="verify")
+        self.assertEqual(self.go("abort-pending"), original)
+
+    def test_failed_numbered_rollback(self):
+        self.go("switch")
+        self.go("switch", "B")
+        with self.assertRaises(TimeoutError):
+            self.go("rollback 1", fail="verify")
+        self.assertEqual(self.lab.state.stable, 2)
+        self.assertEqual(self.go("resume").stable, 1)
+
+    def test_failed_switch_keeps_stable(self):
+        s = self.go("switch")
+        with self.assertRaises(TimeoutError):
+            self.go("switch", "B", "verify")
+        with self.assertRaises(RuntimeError):
+            self.go("test", "C")
+        self.assertEqual(self.go("rollback"), s)
+
+    def test_partial_apply(self):
+        s = self.go("switch")
+        for cmd in ("test", "resume", "resume"):
+            with self.assertRaises(OSError):
+                self.go(cmd, "B", "apply")
+            self.assertEqual(self.lab.state.current, s.current)
+        with self.assertRaises(RuntimeError):
+            self.go("test", "C")
+        with self.assertRaises(OSError):
+            self.go("abort-pending", fail="apply")
+        self.assertEqual(self.go("resume"), s)
+
+    def test_lost_commit_response(self):
+        with self.assertRaises(OSError):
+            self.go("switch", fail="commit")
+        self.assertIsNone(self.lab.state.pending)
+        self.go("resume")
+        self.assertEqual(self.lab.calls.count("apply"), 1)
+
+    def test_staging(self):
+        for failure in ("agent", "offline", "gate"):
+            self.lab = Memory()
+            with self.assertRaises((RuntimeError, OSError)):
+                self.go("test", fail=failure)
+            self.assertNotIn("apply", self.lab.calls)
+            self.lab.roles = ("server",)
+            self.lab.calls.clear()
+            self.go("resume")
+            self.assertNotIn("agent", self.lab.calls)
+            self.assertIsNone(self.lab.state.stable)
+
+    def test_participation(self):
+        def node(n, status):
+            return dict(
+                metadata=dict(name=n),
+                status=dict(conditions=[dict(type="Ready", status=status)]),
+            )
+
+        roles = {"server": "pi", "agent": "laptop"}
+        for ready in ("False", "Unknown"):
+            self.assertEqual(
+                eligible([node("pi", "True"), node("laptop", ready)], roles),
+                ("server",),
+            )
+        self.assertEqual(eligible([node("pi", "True")], roles), ("server",))
+        with self.assertRaises(RuntimeError):
+            eligible([], roles)
+        plan = Plan(
+            {"agent": Runtime("b", {})},
+            {"extra": Policy((), ("agent",))},
+            "image",
+            "app",
+            "env",
+            "decl",
+            (),
+        )
+        self.assertFalse(checks(plan, ("server",)))
+        plan = replace(plan, policy={"extra": Policy((), ("agent",), required=True)})
+        with self.assertRaises(RuntimeError):
+            checks(plan, ("server",))
+
+    def test_rollout(self):
+        labels = {"revision": "B"}
+        obj = dict(
+            metadata=dict(generation=2),
+            spec=dict(template=dict(spec=dict(nodeSelector=labels))),
+            status=dict(
+                observedGeneration=2,
+                updatedReplicas=2,
+                replicas=2,
+                availableReplicas=2,
+                readyReplicas=2,
+                updatedNumberScheduled=2,
+            ),
+        )
+
+        def pod(n):
+            return dict(
+                metadata={},
+                spec=dict(nodeName=n, nodeSelector=labels),
+                status=dict(conditions=[dict(type="Ready", status="True")]),
+            )
+
+        pods = [pod("pi"), pod("laptop")]
+        for policy in (Policy((), (), replicas=2), Policy((), (), daemon=True)):
+
+            def ready():
+                return complete(obj, policy, {"pi", "laptop"}, pods, labels)
+
+            self.assertTrue(ready())
+            pods[1]["spec"]["nodeSelector"] = {"revision": "A"}
+            self.assertFalse(ready())
+            pods[1] = pod("laptop")
+            pods[1]["status"]["conditions"][0]["status"] = "False"
+            self.assertFalse(ready())
+            pods[1] = pod("laptop")
+            obj["status"]["observedGeneration"] = 1
+            self.assertFalse(ready())
+            obj["status"]["observedGeneration"] = 2
+
+    def test_replicaset_ownership(self):
+        key = "deployment.kubernetes.io/revision"
+
+        def owned(uid, parent, revision="2", replicas=1):
+            return dict(
+                metadata=dict(
+                    uid=uid,
+                    annotations={key: revision},
+                    ownerReferences=[dict(controller=True, uid=parent)],
+                ),
+                spec=dict(replicas=replicas, nodeName="pi"),
+            )
+
+        controller = owned("deployment", None)
+        new = owned("new", "deployment")
+        old = owned("old", "deployment", "1")
+        current = owned("candidate", "new")
+        pods = [owned("stale", "old"), current, owned("other", "unrelated")]
+        self.assertEqual(
+            candidate_pods(controller, pods, [old, new], {"pi"}, False), []
+        )
+        old["spec"]["replicas"] = 0
+        self.assertEqual(
+            candidate_pods(controller, pods, [old, new], {"pi"}, False), [current]
+        )
+        self.assertEqual(candidate_pods(new, pods, [], {"laptop"}, True), [])
+        self.assertEqual(candidate_pods(new, pods, [], {"pi"}, True), [current])
+
+    def test_git_preflight(self):
+        with tempfile.TemporaryDirectory() as td, contextlib.chdir(td):
+
+            def git(*args):
+                subprocess.run(["git", *args], check=True)
+
+            git("init", "-q")
+            Path("version").write_text("one")
+            with self.assertRaises(ValueError):
+                build("test")
+            git("add", "version")
+            with self.assertRaises(ValueError):
+                build("switch")
+            git(
+                "-c",
+                "user.name=lab",
+                "-c",
+                "user.email=lab@example.invalid",
+                "commit",
+                "--no-gpg-sign",
+                "-qm",
+                "one",
+            )
+            Path("version").write_text("two")
+            with self.assertRaises(ValueError):
+                build("switch")
+
+    def test_immutable(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "entry"
+            link(p, "one")
+            link(p, "one")
+            with self.assertRaises(RuntimeError):
+                link(p, "two")
+
+
+if __name__ == "__main__":
+    unittest.main()

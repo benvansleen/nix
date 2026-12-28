@@ -6,6 +6,8 @@ let
   dhcp = true;
   pihole = self.lib.mkNixContainer {
     name = "pihole";
+    # The wrapper creates passwd, cron and FHS paths before dropping privileges.
+    writableRoot = true;
     package =
       pkgs:
       let
@@ -182,6 +184,7 @@ in
             server:
               username: ""
               chroot: ""
+              pidfile: ""
               port: 15335
               interface: 127.0.0.1
               access-control: 127.0.0.0/8 allow
@@ -332,7 +335,16 @@ in
                             memory = "96Mi";
                           };
                           securityContext.runAsUser = 0;
-                          securityContext.capabilities.add = lib.mkIf dhcp [ "NET_ADMIN" ];
+                          securityContext.capabilities.add = [
+                            "CHOWN"
+                            "DAC_OVERRIDE"
+                            "SETUID"
+                            "SETGID"
+                            "SETPCAP"
+                            "NET_BIND_SERVICE"
+                            "NET_RAW"
+                          ]
+                          ++ lib.optional dhcp "NET_ADMIN";
                           readinessProbe.tcpSocket.port = "dns-tcp";
                           env = {
                             TZ.value = "America/New_York";

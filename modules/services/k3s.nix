@@ -11,11 +11,19 @@
       }:
       {
         options.modules.k3s = with lib; {
-          storeViews = mkOption {
-            type = types.attrsOf types.package;
+          workloads = mkOption {
+            type = types.attrsOf (
+              types.submodule {
+                options = {
+                  package = mkOption { type = types.package; };
+                  entrypoint = mkOption { type = types.str; };
+                  entrypointDrv = mkOption { type = types.package; };
+                };
+              }
+            );
             default = { };
             internal = true;
-            description = "Native store views registered by mkNixContainer modules on this node.";
+            description = "Native workload packages; realised only by the deployment app.";
           };
           users = mkOption {
             type = with types; listOf str;

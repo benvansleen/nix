@@ -1,0 +1,68 @@
+{ self, lib, ... }:
+let
+  registry = import ../../../../deployment/registry.nix { inherit self lib; };
+  inherit (registry) server hosts;
+  system = hosts.${server}.pkgs.stdenv.hostPlatform.system;
+  env = self.legacyPackages.${system}.nixidyEnvs.${system}.k3s;
+  deployment = import ../../../../deployment/plan.nix {
+    inherit registry env lib;
+    pkgs = hosts.${server}.pkgs;
+    overrides."dns/pihole".required = true;
+  };
+  generationsToKeep = 10;
+in
+{
+  flake = {
+    inherit (registry) runtimeClosure;
+    k3sDeployment = {
+      inherit (deployment) spec;
+      inherit (env) environmentPackage declarativePackage;
+    };
+  };
+  perSystem =
+    { pkgs, ... }:
+    let
+      source = pkgs.runCommand "deploy-source" { } ''
+        mkdir -p "$out/deployment"
+        cp ${../../../../deploy.py} "$out/deploy.py"
+        cp ${../../../../deployment}/*.py "$out/deployment/"
+      '';
+    in
+    {
+      devShells.deployment = pkgs.mkShell {
+        packages = [
+          (pkgs.python3.withPackages (p: [ p.msgspec ]))
+          pkgs.pyright
+        ];
+      };
+      checks.deployment-registry =
+        assert import ../../../../deployment/registry-test.nix { inherit lib; };
+        pkgs.runCommand "deployment-registry" { } "touch $out";
+      packages.k3s-plan = pkgs.writeText "k3s-plan.json" (
+        builtins.toJSON {
+          plan = deployment.spec;
+          git = self.rev or self.dirtyRev or (throw "Expected a Git checkout");
+        }
+      );
+      apps.deploy = {
+        type = "app";
+        meta.description = "Stage, apply and verify the k3s workload environment";
+        program = toString (
+          pkgs.writeShellScript "deploy" ''
+            export PATH=${
+              lib.makeBinPath [
+                pkgs.git
+                pkgs.openssh
+                pkgs.kubectl
+                pkgs.nix
+              ]
+            }:$PATH
+            export K3S_DEPLOY_SERVER=${lib.escapeShellArg server}
+            export K3S_DEPLOY_NODES=${lib.escapeShellArg (lib.concatStringsSep "," (builtins.attrNames hosts))}
+            export K3S_DEPLOY_KEEP=${toString generationsToKeep}
+            exec ${pkgs.python3.withPackages (p: [ p.msgspec ])}/bin/python3 -B ${source}/deploy.py "$@"
+          ''
+        );
+      };
+    };
+}

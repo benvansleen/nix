@@ -1,0 +1,64 @@
+--- a/modules/kubernetes/opencode.nix
++++ b/modules/kubernetes/opencode.nix
+@@ -11,6 +11,8 @@
+   # run the unjailed binary directly.
+   server = self.lib.mkNixContainer {
+     name = "opencode";
++    # Entrypoint creates FHS paths before dropping privileges.
++    writableRoot = true;
+     package =
+       pkgs:
+       let
+@@ -158,10 +160,7 @@
+                       template = {
+                         metadata.labels = podLabels node;
+                         spec = lib.mkMerge [
+-                          (lib.removeAttrs server.podSpec [
+-                            "affinity"
+-                            "nodeSelector"
+-                          ])
++                          (lib.removeAttrs server.podSpec [ "affinity" ])
+                           {
+                             # hostNetwork so the host's own opencode client can
+                             # reach the server at 127.0.0.1:4096 (the jailed
+@@ -173,21 +172,6 @@
+                             nodeSelector."kubernetes.io/hostname" = node;
+                             automountServiceAccountToken = false;
+                             containers.opencode = {
+-                              # Mount the host's /nix/store (below) at
+-                              # /nix/store and keep the closure view at
+-                              # /nix/store-view: its entrypoint symlink
+-                              # resolves through the host store on any arch.
+-                              # The host store is what lets the agent run
+-                              # arbitrary host binaries at their usual paths.
+-                              command = lib.mkForce [ "/nix/store-view/entrypoint" ];
+-                              volumeMounts."/nix/store" = {
+-                                name = lib.mkForce "host-store";
+-                                readOnly = true;
+-                              };
+-                              volumeMounts."/nix/store-view" = {
+-                                name = "nix-opencode";
+-                                readOnly = true;
+-                              };
+                               resources.requests = {
+                                 cpu = "100m";
+                                 memory = "384Mi";
+@@ -206,7 +190,6 @@
+                                 runAsUser = 0;
+                                 allowPrivilegeEscalation = false;
+                                 capabilities = {
+-                                  drop = [ "ALL" ];
+                                   add = [
+                                     "CHOWN"
+                                     "DAC_OVERRIDE"
+@@ -229,10 +212,6 @@
+                               volumeMounts."/data".name = "data";
+                             };
+                             volumes = {
+-                              host-store.hostPath = {
+-                                path = "/nix/store";
+-                                type = "Directory";
+-                              };
+                               home.hostPath = {
+                                 path = cfg.homeDir;
+                                 type = "Directory";
