@@ -2,10 +2,10 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import subprocess as sp
 import sys
+from pathlib import Path
 
 ROOT = Path("/nix/var/nix/gcroots/k3s")
 DATA = Path("/var/lib/k3s-nix")
@@ -141,6 +141,9 @@ def main() -> None:
                 ]
             )
         )
+    elif action == "present":
+        paths = [checked(STORE,p) for p in req["paths"]]
+        print("yes" if all(Path(p).exists() for p in paths) else "no")
     elif action == "stage":
         apply = checked(STORE, req["apply"]) if server else None
         entries = {
