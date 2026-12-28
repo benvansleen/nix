@@ -74,7 +74,7 @@ def verify(backend: Backend, state: State[Verifying]) -> State[Verified]:
         options = ["resume"]
         if isinstance(a.operation, Test):
             options.append("test")
-        if state.stable:
+        if state.stable is not None:
             options.append("rollback")
         if state.active:
             options.append("abort-pending")

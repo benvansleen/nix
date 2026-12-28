@@ -172,7 +172,7 @@ def verify(cluster: Cluster, plan: Plan, roles: Participants) -> None:
                 None,
             )
             limit = policy.verificationTimeoutSeconds
-            if not obj:
+            if obj is None:
                 if time.monotonic() - start >= limit:
                     raise TimeoutError(f"{key}: controller missing after {limit}s")
                 continue

@@ -1,0 +1,8 @@
+[environment]
+python-version = "3.13"
+
+[src]
+include = ["deployment", "deploy.py", "invalid_transitions.py"]
+
+[rules]
+all = "error"

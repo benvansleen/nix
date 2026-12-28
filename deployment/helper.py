@@ -53,7 +53,7 @@ def valid(
     if (
         not re.fullmatch(STORE, target)
         or os.readlink(public) != target
-        or (expected and target != expected)
+        or (expected is not None and target != expected)
     ):
         return False
     try:
@@ -66,7 +66,7 @@ def valid(
 
 def stage(ident: str, bundle: str, entries: dict[str, str], apply: str | None) -> None:
     link(ROOT / "deployments" / ident, bundle)
-    if apply:
+    if apply is not None:
         link(ROOT / "apply" / ident, apply)
     for rel, target in entries.items():
         link(ROOT / "workloads" / rel, target)
@@ -74,7 +74,7 @@ def stage(ident: str, bundle: str, entries: dict[str, str], apply: str | None) -
     expected = set((Path(bundle) / "store-paths").read_text().splitlines())
     if not set(entries.values()) <= expected <= registered:
         raise RuntimeError("incomplete bundle")
-    if apply:
+    if apply is not None:
         closure(apply)
     for rel, target in entries.items():
         link(PUBLIC / rel, target)
@@ -101,7 +101,7 @@ class Bundle:
 
     @property
     def paths(self) -> tuple[str, ...]:
-        return (self.bundle, self.apply) if self.apply else (self.bundle,)
+        return (self.bundle, self.apply) if self.apply is not None else (self.bundle,)
 
 
 @dataclass(frozen=True)
@@ -122,7 +122,7 @@ class Desired:
     def validate(self, server: bool) -> None:
         for ident, b in self.deployments.items():
             checked(ID, ident)
-            if bool(b.apply) != server:
+            if (b.apply is not None) != server:
                 raise ValueError("wrong node role")
             for path in b.paths:
                 checked(STORE, path)
@@ -149,7 +149,7 @@ def inspect(desired: Desired) -> dict[str, list[str]]:
 
 def reconcile(desired: Desired, required: str | None) -> list[str]:
     verified: set[str] = set()
-    if required and required not in desired.deployments:
+    if required is not None and required not in desired.deployments:
         raise ValueError("missing candidate")
     for ident, b in desired.deployments.items():
         if ident != required and any(not Path(p).exists() for p in b.paths):

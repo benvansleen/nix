@@ -21,6 +21,7 @@ in
   perSystem =
     { pkgs, ... }:
     let
+      python = pkgs.python3.withPackages (p: [ p.msgspec ]);
       source = pkgs.runCommand "deploy-source" { } ''
         mkdir -p "$out/deployment"
         cp ${../../../../deploy.py} "$out/deploy.py"
@@ -29,9 +30,10 @@ in
     in
     {
       devShells.deployment = pkgs.mkShell {
+        PYTHONPATH = "${pkgs.python3Packages.msgspec}/${pkgs.python3.sitePackages}";
         packages = [
-          (pkgs.python3.withPackages (p: [ p.msgspec ]))
-          pkgs.pyright
+          python
+          pkgs.ty
         ];
       };
       checks.deployment-registry =
@@ -59,7 +61,7 @@ in
             export K3S_DEPLOY_SERVER=${lib.escapeShellArg server}
             export K3S_DEPLOY_NODES=${lib.escapeShellArg (lib.concatStringsSep "," (builtins.attrNames hosts))}
             export K3S_DEPLOY_KEEP=${toString generationsToKeep}
-            exec ${pkgs.python3.withPackages (p: [ p.msgspec ])}/bin/python3 -B ${source}/deploy.py "$@"
+            exec ${python}/bin/python3 -B ${source}/deploy.py "$@"
           ''
         );
       };

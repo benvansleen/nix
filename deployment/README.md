@@ -9,7 +9,7 @@ it cannot reverse volume writes, schema migrations or cluster resets.
 ## Review without deploying
 
 ```sh
-nix develop .#deployment -c pyright
+nix develop .#deployment -c ty check
 nix develop .#deployment -c python3 -B -m unittest test_deploy
 nix eval --json .#k3sDeployment.spec
 nix build --no-link .#k3s-plan

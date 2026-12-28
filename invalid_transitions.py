@@ -1,4 +1,4 @@
-"""Pyright fails on an unused suppression if any forbidden call becomes valid."""
+"""ty reports an unused suppression if any forbidden call becomes valid."""
 
 from datetime import datetime
 
@@ -16,8 +16,8 @@ def invalid(
     revision: WorkloadRevision,
     date: datetime,
 ) -> None:
-    apply(backend, staging)  # pyright: ignore[reportArgumentType]
-    verify(backend, staging)  # pyright: ignore[reportArgumentType]
-    commit(verifying, date)  # pyright: ignore[reportArgumentType]
-    encode(verified)  # pyright: ignore[reportArgumentType]
-    print(staging.records[revision])  # pyright: ignore[reportArgumentType]
+    apply(backend, staging)  # ty: ignore[invalid-argument-type]
+    verify(backend, staging)  # ty: ignore[invalid-argument-type]
+    commit(verifying, date)  # ty: ignore[invalid-argument-type]
+    encode(verified)  # ty: ignore[invalid-argument-type]
+    print(staging.records[revision])  # ty: ignore[invalid-argument-type]

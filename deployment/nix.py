@@ -32,7 +32,7 @@ def preflight(mode: str) -> str | None:
 
 def snapshot(rev: str | None) -> tuple[Plan, str]:
     ref = "."
-    if rev:
+    if rev is not None:
         if not re.fullmatch("[0-9a-f]{40}", rev):
             raise ValueError("expected a clean Git revision")
         ref = f"git+{Path.cwd().as_uri()}?rev={rev}"
@@ -46,6 +46,6 @@ def snapshot(rev: str | None) -> tuple[Plan, str]:
         timeout=3600,
     )
     built = msgspec.json.decode(Path(out).read_bytes(), type=Snapshot)
-    if rev and built.git != rev:
+    if rev is not None and built.git != rev:
         raise RuntimeError(f"built {built.git}, expected {rev}")
     return built.plan, built.git

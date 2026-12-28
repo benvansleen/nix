@@ -168,7 +168,7 @@ class Production(Cluster):
             ),
             None,
         )
-        if not rev:
+        if rev is None:
             raise FileNotFoundError(
                 f"{ident}: dirty artifacts unavailable; deploy a new revision"
             )
@@ -324,7 +324,7 @@ class Production(Cluster):
         print(
             "Stable:",
             state.stable,
-            state.generation(state.stable).git if state.stable else "",
+            state.generation(state.stable).git if state.stable is not None else "",
         )
         print("Lease holder:", lock.get("spec", {}).get("holderIdentity") or "none")
         p = state.pending

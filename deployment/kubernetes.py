@@ -66,13 +66,13 @@ class Cluster:
 
     def load(self) -> History:
         cm = self.get("configmap/" + HISTORY)
-        self.rv = cm["metadata"]["resourceVersion"] if cm else None
-        self.state = decode(cm["data"]["state"]) if cm else State(None)
+        self.rv = cm["metadata"]["resourceVersion"] if cm is not None else None
+        self.state = decode(cm["data"]["state"]) if cm is not None else State(None)
         return self.state
 
     def save(self, state: History) -> None:
         meta = {"name": HISTORY, "namespace": NS}
-        if self.rv:
+        if self.rv is not None:
             meta["resourceVersion"] = self.rv
         result = self.put(
             {

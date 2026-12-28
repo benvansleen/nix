@@ -4,19 +4,21 @@ import msgspec
 
 from .domain import Aborting, History, Rollback
 
+_decoder = msgspec.json.Decoder[History](History)
+
 
 def encode(state: History) -> str:
     return msgspec.json.encode(state, enc_hook=dict).decode()
 
 
 def decode(raw: str) -> History:
-    state = msgspec.json.decode(raw, type=History)
+    state = _decoder.decode(raw)
     numbers = [g.number for g in state.generations]
     if numbers != sorted(set(numbers)) or any(n < 1 for n in numbers):
         raise ValueError("invalid generation order")
     if numbers or state.stable is not None:
         state.generation(state.stable)
-    if not state.current and (numbers or state.previous):
+    if state.current is None and (numbers or state.previous is not None):
         raise ValueError("missing current deployment")
     if (state.history[-1].id if state.history else None) != state.current:
         raise ValueError("activation history disagrees with current deployment")

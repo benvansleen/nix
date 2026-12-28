@@ -1,6 +1,0 @@
-{
-  "pythonVersion": "3.13",
-  "typeCheckingMode": "strict",
-  "reportUnnecessaryTypeIgnoreComment": "error",
-  "include": ["deployment", "deploy.py", "invalid_transitions.py"]
-}
