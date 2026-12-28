@@ -74,6 +74,8 @@
 
         networking.wireless.enable = false;
 
+        users.users.ben.uid = lib.mkForce 1002;
+
         system.stateVersion = "23.11";
       };
     };
