@@ -1,8 +1,11 @@
 import contextlib
 import io
 import json
+import signal
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -11,7 +14,16 @@ from unittest.mock import Mock, patch
 from deploy import main, parse
 from deployment import helper
 from deployment.codec import decode, encode
-from deployment.domain import Entry, Plan, Policy, Runtime, State, Switch, Verifying
+from deployment.domain import (
+    Applying,
+    Entry,
+    Plan,
+    Policy,
+    Runtime,
+    State,
+    Switch,
+    Verifying,
+)
 from deployment.helper import link
 from deployment.nix import preflight as build
 from deployment.nodes import (
@@ -487,6 +499,59 @@ class Tests(unittest.TestCase):
             Production.apply(backend, self.go("switch").active.plan)
         self.assertIn("2 unchanged, 1 pruned", out.getvalue())
         self.assertIn("warning: review", out.getvalue())
+
+    def test_terminal_interrupt_during_apply(self):
+        # Deliver a terminal-style signal to an isolated process group. The
+        # real guarded child must survive the first signal to return success.
+        for forced in (False, True):
+            script = (
+                f"from test_deploy import Tests; Tests().exercise_interrupt({forced})"
+            )
+            result = subprocess.run(
+                [sys.executable, "-B", "-c", script],
+                check=False,
+                start_new_session=True,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Ctrl-C again", result.stderr)
+            self.assertIn("manifest application", result.stderr)
+            self.assertIn("abort-pending", result.stderr)
+
+    def exercise_interrupt(self, forced):
+        self.lab = Memory()
+        backend = Production.__new__(Production)
+        backend.lost = threading.Event()
+
+        def apply(plan):
+            code = 'import os, signal; os.killpg(os.getppid(), signal.SIGINT); print("done")'
+            self.assertEqual(backend.guarded([sys.executable, "-c", code]), "done")
+            if forced:
+                signal.raise_signal(signal.SIGINT)
+
+        self.lab.apply = apply
+        previous = signal.getsignal(signal.SIGINT)
+        with (
+            patch("deploy.dispatch", lambda args: self.go("switch")),
+            patch("sys.argv", ["deploy", "switch"]),
+            self.assertRaises(SystemExit) as exc,
+        ):
+            main()
+        self.assertEqual(exc.exception.code, 130)
+        self.assertEqual(signal.getsignal(signal.SIGINT), previous)
+        self.assertIsInstance(self.lab.state.pending, Applying if forced else Verifying)
+        self.assertIsNone(self.lab.state.current)
+
+    def test_interrupt_verification(self):
+        with (
+            patch.object(self.lab, "verify", side_effect=KeyboardInterrupt),
+            self.assertRaisesRegex(KeyboardInterrupt, "rollout verification"),
+        ):
+            self.go("switch")
+        self.assertIsInstance(self.lab.state.pending, Verifying)
+        self.assertEqual(self.go("resume").stable, 1)
 
     def test_first_failure_then_test(self):
         with self.assertRaises(TimeoutError):

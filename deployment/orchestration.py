@@ -1,6 +1,11 @@
 """Durable checkpoints surround each external effect."""
 
+import os
+import signal
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from types import FrameType
 from typing import Protocol, assert_never
 
 from .domain import (
@@ -28,6 +33,38 @@ from .transitions import (
     commit,
     decide,
 )
+
+
+@contextmanager
+def phase(name: str) -> Generator[None]:
+    try:
+        yield
+    except KeyboardInterrupt as exc:
+        raise KeyboardInterrupt(name) from exc
+
+
+@contextmanager
+def applying_manifests() -> Generator[None]:
+    """Keep the Lease until apply and its checkpoint finish, unless forced."""
+    interrupted = False
+
+    def interrupt(_signum: int, _frame: FrameType | None) -> None:
+        nonlocal interrupted
+        if interrupted:
+            raise KeyboardInterrupt
+        interrupted = True
+        os.write(
+            2, b"\nWaiting for manifest apply to finish. Ctrl-C again to force exit.\n"
+        )
+
+    with phase("manifest application"):
+        previous = signal.signal(signal.SIGINT, interrupt)
+        try:
+            yield
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        if interrupted:
+            raise KeyboardInterrupt
 
 
 class Backend(Protocol):
@@ -88,11 +125,14 @@ def verify(backend: Backend, state: State[Verifying]) -> State[Verified]:
 def abort(backend: Backend, state: State[Aborting], roles: Participants) -> State[None]:
     if not state.active:
         raise ValueError("no current deployment")
-    backend.save(state)
-    plan = state.active.plan
-    prepare(backend, plan, roles)
-    backend.apply(plan)
-    backend.verify(plan, roles)
+    with phase("restoration staging"):
+        backend.save(state)
+        plan = state.active.plan
+        prepare(backend, plan, roles)
+    with applying_manifests():
+        backend.apply(plan)
+    with phase("restoration verification"):
+        backend.verify(plan, roles)
     return state.with_phase(None)
 
 
@@ -117,7 +157,8 @@ def execute(
                 )
             return
         case Reconcile():
-            backend.reconcile(state, roles)
+            with phase("reconciliation"):
+                backend.reconcile(state, roles)
             return
         case Abort(restoring):
             print("Restoring current deployment")
@@ -128,19 +169,23 @@ def execute(
             print(
                 f"Staging {a.operation.git} on {', '.join(roles)} (stable: {state.stable})"
             )
-            if checkpoint:
-                backend.save(staged)
-            applying = stage(backend, staged)
-            backend.save(applying)
+            with phase("staging"):
+                if checkpoint:
+                    backend.save(staged)
+                applying = stage(backend, staged)
+                backend.save(applying)
             print("Applying manifests")
-            verifying = apply(backend, applying)
-            backend.save(verifying)
+            with applying_manifests():
+                verifying = apply(backend, applying)
+                backend.save(verifying)
             print("Verifying rollouts")
-            result = commit(verify(backend, verifying), datetime.now(UTC))
+            with phase("rollout verification"):
+                result = commit(verify(backend, verifying), datetime.now(UTC))
         case _:
             assert_never(decision)
     try:
-        backend.save(result)
+        with phase("history commit"):
+            backend.save(result)
     except Exception:
         # Never retry a write whose response may have been lost.
         observed = backend.load()
@@ -148,5 +193,6 @@ def execute(
             f"Commit response uncertain: current={observed.current}, pending={type(observed.pending).__name__}; check before resume."
         )
         raise
-    backend.reconcile(result, roles)
+    with phase("post-commit reconciliation"):
+        backend.reconcile(result, roles)
     print(f"Current: {str(result.current)[:12]}   Stable generation: {result.stable}")

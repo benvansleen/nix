@@ -113,7 +113,10 @@ class Production(Cluster):
         ):
             request.write(data)
             request.seek(0)
-            with sp.Popen(argv, stdin=request, stdout=response) as proc:
+            # The deployer handles terminal SIGINT and controls the child's lifetime.
+            with sp.Popen(
+                argv, stdin=request, stdout=response, start_new_session=True
+            ) as proc:
                 deadline = time.monotonic() + timeout
                 try:
                     while proc.poll() is None:

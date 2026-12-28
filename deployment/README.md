@@ -122,6 +122,23 @@ withdraws obsolete labels and requests cleanup. Bundle, entrypoint and
 server apply roots have separate lifetimes. An unavailable historical
 bundle is reported; the candidate must be available on every participant.
 
+### Interruptions and recovery
+
+During manifest application, including restoration by `abort-pending`, the
+first Ctrl-C asks the deployer to stop after the helper finishes. Lease
+renewal continues. A successful forward apply records `Verifying` before
+exit; restoration stays `Aborting`. A second Ctrl-C interrupts the wait.
+Other phases stop on the first Ctrl-C. An interrupted command exits with
+status 130 unless an operation fails during cleanup or the deferred wait.
+Ctrl-C does not roll back Kubernetes changes.
+
+Run `nix run .#deploy -- status`. Before recovery, confirm that local and
+remote helpers have stopped, especially after a forced interruption. If
+pending, `resume` restages and reapplies the recorded plan or continues an
+abort. `abort-pending` requires an existing current deployment. If the
+commit succeeded and no operation is pending, `resume` reconciles it.
+If interrupted before staging with no pending operation, rerun the command.
+
 Inspect `kube-system/deployment-history` (ConfigMap, `data.state`) and
 `kube-system/deployment-lock` (Lease) after a failure. Never remove them to
 force progress. After lease expiry, verify the previous deployer and remote

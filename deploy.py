@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from deployment.kubernetes import run
 from deployment.nix import preflight, snapshot
 from deployment.nodes import Production
-from deployment.orchestration import execute
+from deployment.orchestration import execute, phase
 from deployment.transitions import Request
 
 
@@ -81,8 +81,25 @@ def diff() -> int:
 
 
 def main() -> None:
-    started = time.monotonic()
     args = parse(sys.argv[1:])
+    try:
+        dispatch(args)
+    except KeyboardInterrupt as exc:
+        command = "diff" if isinstance(args, Diff) else args.command
+        print(f"\nInterrupted during {str(exc) or command}.", file=sys.stderr)
+        if command not in ("diff", "status", "generations"):
+            print(
+                "Run `nix run .#deploy -- status`. Confirm local and remote helpers have stopped.\n"
+                "If pending, run `nix run .#deploy -- resume` to retry the recorded plan,\n"
+                "or `nix run .#deploy -- abort-pending` to restore an existing current deployment.\n"
+                "If already committed, `resume` reconciles it. If never staged, rerun the command.",
+                file=sys.stderr,
+            )
+        sys.exit(130)
+
+
+def dispatch(args: Request | Diff) -> None:
+    started = time.monotonic()
     if isinstance(args, Diff):
         sys.exit(diff())
     building = args.command in ("test", "switch")
@@ -95,7 +112,8 @@ def main() -> None:
             candidate = None
             if building:
                 print(f"Building {rev or 'tracked working tree (dirty)'}", flush=True)
-                plan, git = snapshot(rev)
+                with phase("build"):
+                    plan, git = snapshot(rev)
                 if plan.server != backend.server or set(plan.runtime) != set(
                     backend.nodes
                 ):
@@ -112,5 +130,7 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
+    except KeyboardInterrupt:
+        sys.exit(130)
     except (RuntimeError, ValueError, OSError, sp.SubprocessError) as exc:
         sys.exit(str(exc))

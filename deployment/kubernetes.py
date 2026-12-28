@@ -23,7 +23,14 @@ NS = "kube-system"
 
 def run(*args: str, data: str | None = None, timeout: int = 90) -> str:
     return sp.run(
-        args, check=True, text=True, input=data, stdout=sp.PIPE, timeout=timeout
+        args,
+        check=True,
+        text=True,
+        input=data,
+        stdout=sp.PIPE,
+        timeout=timeout,
+        # Terminal SIGINT must not kill a concurrent Lease renewal or checkpoint.
+        start_new_session=args[0] == "kubectl",
     ).stdout.strip()
 
 
