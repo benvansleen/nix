@@ -30,6 +30,8 @@
         with combinators;
         let
           config-dir = noescape "~/.config/opencode";
+          state-dir = noescape "~/.local/state/opencode";
+          locks-dir = noescape "~/.local/state/opencode/locks";
           jailed-service = noescape "~/.local/share/jail.nix/home/opencode/.config/opencode/service-prod.json";
           host-service = noescape "~/.config/opencode/service-prod.json";
         in
@@ -48,6 +50,21 @@
           # launch fails loudly if the seed file is missing).
           (rw-bind config-dir config-dir)
           (rw-bind jailed-service host-service)
+          # Ensure the locks subdir exists host-side for the
+          # writable pass-through below (TUI instance locks).
+          (add-runtime "mkdir -p ~/.local/state/opencode/locks")
+          # Share the host state dir read-only so jailed clients
+          # discover the DaemonSet server (serve --service in the pod
+          # registers there through the home mount; registration wins
+          # over the shadow config above). Directory bind, not
+          # single-file: registrations are rename-replaced on every
+          # restart. Read-only is load-bearing: a fallback local
+          # service must write its registration on startup, so with
+          # the pod down this makes it fail loudly instead of
+          # silently stranding sessions in the jail DB. Only the
+          # locks subdir stays writable, for TUI instance locks.
+          (try-readonly state-dir)
+          (try-rw-bind locks-dir locks-dir)
           mount-cwd
           wayland-try
           (fwd-path { extraPkgs = [ pkgs.wl-clipboard ]; })
