@@ -78,9 +78,10 @@ preview; it doesn't stage binaries, change labels or verify rollout health.
 
 The app expects an administrator's active kubectl context. It compares the
 `kube-system` UID with the server's local API before writing anything. It
-uses noninteractive SSH as `ben` to node hostnames, including the local host
-if it participates. Configure host keys, Nix daemon trust and SSH access
-first. The helper runs through `sudo -n` with a fixed command and a clean
+uses the local helper and local Nix store when the node name exactly matches
+the deployer's hostname. Run from the host as `ben` with the default Nix
+store. Other nodes require noninteractive SSH as `ben`, trusted host keys
+and Nix daemon trust. The helper runs through `sudo -n` with a fixed command and a clean
 environment. Trusted administrators control the recorded apply program.
 Workloads can read the whole host store. Keep secrets outside it.
 
@@ -92,7 +93,7 @@ Workloads can read the whole host store. Keep secrets outside it.
 | `test` | Apply live and verify. Accept tracked edits and staged additions. Preserve stable. |
 | `switch` | Require clean Git, apply and verify, promote if different from stable. |
 | `generations` | List retained switches, provenance and current/stable markers. |
-| `status` | Read current, stable, pending, Lease holder, node availability and missing revisions without taking the Lease or repairing state. Requires server access and SSH for local inspections. |
+| `status` | Read current, stable, pending, Lease holder, node availability and missing revisions without taking the Lease or repairing state. Requires server access and SSH for remote inspections. |
 | `rollback` | Restore stable. `rollback N` also selects generation N; `rollback --previous` restores the previous activation. |
 | `resume` | Retry recorded work, including an interrupted abort, or reconcile committed state. |
 | `abort-pending` | Reapply and verify current before clearing pending. Requires a current deployment. |

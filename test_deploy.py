@@ -164,6 +164,44 @@ class Tests(unittest.TestCase):
             self.assertFalse((helper.PUBLIC / "web/abc").is_symlink())
             self.assertFalse((helper.ROOT / "workloads/web/abc").is_symlink())
 
+    def test_helper_transport(self):
+        b = Mock(hostname="desktop", nodes={"desktop", "desktop.example"})
+        helper_cmd = ["sudo", "-n", "/run/current-system/sw/bin/k3s-nix"]
+        for action in ("inspect", "reconcile", "apply"):
+            Production.helper(b, "desktop", action)
+            b.guarded.assert_called_with(
+                helper_cmd,
+                json.dumps({"action": action}),
+                900 if action == "apply" else 120,
+            )
+        Production.helper(b, "desktop.example", "inspect")
+        b.guarded.assert_called_with(
+            [
+                "ssh",
+                "-oBatchMode=yes",
+                "-oConnectTimeout=10",
+                "ben@desktop.example",
+                *helper_cmd,
+            ],
+            json.dumps({"action": "inspect"}),
+            120,
+        )
+        with self.assertRaises(ValueError):
+            Production.helper(b, "unknown", "inspect")
+
+    def test_local_restore_without_copy(self):
+        b = Mock(hostname="desktop")
+        b.k.return_value = json.dumps({"metadata": {"labels": {}}})
+        b.inspect.return_value = Inspection(("bundle",), ())
+        b.helper.return_value = "[]"
+        desired = helper.Desired({"rev": helper.Bundle("bundle", {}, None)})
+        with patch("deployment.nodes.sp.run", return_value=Mock(returncode=1)):
+            Production.sync(b, "desktop", desired)
+        b.restore.assert_called_once_with("rev")
+        b.guarded.assert_not_called()
+        b.helper.assert_called_once()
+        self.assertEqual(b.helper.call_args.args, ("desktop", "reconcile"))
+
     def test_delivery_retries_before_label(self):
         plan = Plan(
             {"pi": Runtime("bundle", {"web": Entry("path", "abc")})},
@@ -175,7 +213,7 @@ class Tests(unittest.TestCase):
             (),
             server="pi",
         )
-        b = Mock(server="pi")
+        b = Mock(server="pi", hostname="desktop")
         b.k.return_value = json.dumps({"metadata": {"labels": {}}})
         desired = desired_node(State(None), "pi", "pi", plan)
         fail = subprocess.CalledProcessError(1, "reconcile")
@@ -183,7 +221,7 @@ class Tests(unittest.TestCase):
             Inspection((), ()),
             Inspection(("bundle", "apply"), ()),
         ]
-        b.remote.side_effect = [fail, fail]
+        b.helper.side_effect = [fail, fail]
         with (
             patch("deployment.nodes.sp.run", return_value=Mock(returncode=0)),
             self.assertRaises(subprocess.CalledProcessError),
@@ -195,7 +233,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(b.k.call_count, 1)
         b.inspect.side_effect = None
         b.inspect.return_value = Inspection((), ("web/abc",))
-        b.remote.side_effect = ['["web/abc"]']
+        b.helper.side_effect = ['["web/abc"]']
         Production.sync(b, "pi", desired, plan)
         b.k.assert_called_with(
             "label", "node", "pi", "--overwrite", "workloads.vansleen.dev/web-abc=true"
@@ -214,7 +252,7 @@ class Tests(unittest.TestCase):
             }
         )
         b.inspect.return_value = Inspection((), ("web/abc",))
-        b.remote.return_value = '["web/abc"]'
+        b.helper.return_value = '["web/abc"]'
         Production.sync(b, "pi", helper.Desired({}))
         self.assertEqual(b.k.call_count, 2)
         b.k.assert_called_with(
@@ -444,7 +482,7 @@ class Tests(unittest.TestCase):
 
     def test_apply_summary(self):
         backend = Mock(server="pi")
-        backend.remote.return_value = "deployment/a unchanged\ndeployment/b unchanged\nservice/c pruned\nwarning: review"
+        backend.helper.return_value = "deployment/a unchanged\ndeployment/b unchanged\nservice/c pruned\nwarning: review"
         with contextlib.redirect_stdout(io.StringIO()) as out:
             Production.apply(backend, self.go("switch").active.plan)
         self.assertIn("2 unchanged, 1 pruned", out.getvalue())

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import socket
 import subprocess as sp
 import sys
 import tempfile
@@ -90,6 +91,7 @@ class Production(Cluster):
     def __init__(self) -> None:
         super().__init__(None, run("kubectl", "config", "current-context"))
         self.server = os.environ["K3S_DEPLOY_SERVER"]
+        self.hostname = socket.gethostname()
         self.nodes = {n: n for n in os.environ["K3S_DEPLOY_NODES"].split(",")}
         if self.server not in self.nodes or any(
             not re.fullmatch("[a-z0-9][a-z0-9.-]*", n) for n in self.nodes
@@ -97,7 +99,7 @@ class Production(Cluster):
             raise ValueError("invalid node inventory")
         self.k("get", "--raw=/readyz")
         uid = self.k("get", "namespace", NS, "-o", "jsonpath={.metadata.uid}")
-        if not uid or uid != self.remote(self.server, "inspect", identity=True):
+        if not uid or uid != self.helper(self.server, "inspect", identity=True):
             raise RuntimeError(
                 "kubectl context does not match the configured k3s server"
             )
@@ -129,19 +131,20 @@ class Production(Cluster):
             response.seek(0)
             return response.read().strip()
 
-    def remote(self, node: str, action: str, **fields: Any) -> str:
+    def helper(self, node: str, action: str, **fields: Any) -> str:
         if node not in self.nodes:
             raise ValueError(f"{node}: outside current inventory")
-        return self.guarded(
-            [
+        argv = ["sudo", "-n", "/run/current-system/sw/bin/k3s-nix"]
+        if node != self.hostname:
+            argv = [
                 "ssh",
                 "-oBatchMode=yes",
                 "-oConnectTimeout=10",
                 f"ben@{node}",
-                "sudo",
-                "-n",
-                "/run/current-system/sw/bin/k3s-nix",
-            ],
+                *argv,
+            ]
+        return self.guarded(
+            argv,
             json.dumps(dict(action=action, **fields)),
             900 if action == "apply" else 120,
         )
@@ -179,7 +182,7 @@ class Production(Cluster):
         self, node: str, desired: Desired, image: str | None = None
     ) -> Inspection:
         return msgspec.json.decode(
-            self.remote(node, "inspect", desired=asdict(desired), image=image),
+            self.helper(node, "inspect", desired=asdict(desired), image=image),
             type=Inspection,
         )
 
@@ -222,14 +225,14 @@ class Production(Cluster):
                         f"{node}: retained {ident[:12]} unavailable: {exc}",
                         file=sys.stderr,
                     )
-            if transfer:
+            if transfer and node != self.hostname:
                 self.guarded(
                     ["nix", "copy", "--to", f"ssh://ben@{node}", *sorted(transfer)],
                     timeout=1800,
                 )
             try:
                 verified = msgspec.json.decode(
-                    self.remote(
+                    self.helper(
                         node, "reconcile", desired=asdict(desired), required=required
                     ),
                     type=list[str],
@@ -287,7 +290,7 @@ class Production(Cluster):
                 raise RuntimeError(f"{role}: missing revision label before apply")
 
     def apply(self, plan: Plan) -> None:
-        output = self.remote(self.server, "apply", id=plan.id, apply=plan.apply)
+        output = self.helper(self.server, "apply", id=plan.id, apply=plan.apply)
         counts: Counter[str] = Counter()
         for line in output.splitlines():
             action = line.rpartition(" ")[2]
