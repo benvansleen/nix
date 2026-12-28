@@ -60,7 +60,7 @@
               }
             ];
             prefix = "C-Space";
-            extraConfig = ''
+            extraConfig = /* sh */ ''
               bind r source-file ~/.config/tmux/tmux.conf \; display "Reloaded!"
 
               bind -r ";" command-prompt
@@ -103,6 +103,7 @@
               bind-key -T copy-mode-vi M-k select-pane -U
               bind-key -T copy-mode-vi M-l select-pane -R
               bind-key -T copy-mode-vi M-\\ select-pane -l
+              bind-key -T copy-mode-vi y send-keys -X copy-pipe "${pkgs.wl-clipboard}/bin/wl-copy -n}"
 
 
 
@@ -161,7 +162,7 @@
                 let
                   tmux-bin = lib.getExe pkgs.tmux;
                 in
-                ''
+                /* sh */ ''
                   if tmux info &> /dev/null; then
                       function get_last_tmux_session() {
                           ${tmux-bin} list-sessions -F \
