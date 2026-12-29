@@ -7,6 +7,7 @@
 }:
 {
   init ? true,
+  account ? null,
   setup ? "",
   user ? null,
   group ? null,
@@ -50,6 +51,9 @@ let
 in
 assert lib.assertMsg (builtins.isBool init) "Invalid ${name} runtime.init";
 assert lib.assertMsg (
+  account == null || (validId account.uid && validId account.gid && !drop && setup == "")
+) "${name}: a Kubernetes account requires positive IDs and cannot use privileged setup";
+assert lib.assertMsg (
   (user == null && group == null) || (validId user && validId group)
 ) "${name}: runtime.user and runtime.group must be specified together as positive numeric IDs";
 assert lib.assertMsg (
@@ -63,6 +67,28 @@ pkgs.runCommand "${name}-entrypoint" { } ''
   test -x ${exe}
   mkdir "$out"
   ln -s ${launcher} "$out/run"
+  ${lib.optionalString (account != null) (
+    let
+      uid = toString account.uid;
+      gid = toString account.gid;
+      passwd = pkgs.writeText "${name}-passwd" ''
+        root:x:0:0:root:/root:/bin/sh
+        ${account.name}:x:${uid}:${gid}:${account.description or account.name}:${account.home}:/bin/sh
+      '';
+      groupFile = pkgs.writeText "${name}-group" ''
+        root:x:0:
+        ${account.group}:x:${gid}:${account.name}
+        ${lib.optionalString (
+          account.group != account.name && uid != gid
+        ) "${account.name}:x:${uid}:${account.name}"}
+      '';
+    in
+    ''
+      mkdir "$out/etc"
+      ln -s ${passwd} "$out/etc/passwd"
+      ln -s ${groupFile} "$out/etc/group"
+    ''
+  )}
   ${lib.optionalString shell ''
     mkdir "$out/bin"
     ln -s ${pkgs.bash}/bin/bash "$out/bin/bash"

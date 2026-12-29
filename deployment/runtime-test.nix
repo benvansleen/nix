@@ -48,8 +48,36 @@ let
         timezones = true;
       };
   failed = mk { setup = "false"; };
+  account = {
+    name = "probe";
+    uid = 1000;
+    gid = 100;
+    group = "users";
+    home = "/home/probe";
+  };
+  nonroot = mk { inherit account; };
   rejected = args: !(builtins.tryEval (mk args).outPath).success;
 in
+assert rejected {
+  account = account // {
+    uid = 0;
+  };
+};
+assert rejected {
+  inherit account;
+  setup = "true";
+};
+assert rejected {
+  inherit account;
+  user = 1000;
+  group = 100;
+};
+assert
+  nonroot.outPath != (mk {
+    account = account // {
+      home = "/other";
+    };
+  }).outPath;
 assert rejected { init = "after-setup"; };
 assert rejected { user = 1000; };
 assert rejected { group = 100; };
@@ -63,6 +91,9 @@ assert (mk { shell = true; }).outPath != plain.outPath;
 assert (mk { timezones = true; }).outPath != plain.outPath;
 assert direct.outPath != plain.outPath;
 pkgs.runCommand "check-workload-runtime" { } ''
+  grep -Fx 'probe:x:1000:100:probe:/home/probe:/bin/sh' ${nonroot}/etc/passwd
+  grep -Fx 'users:x:100:probe' ${nonroot}/etc/group
+  if grep -q setpriv ${nonroot}/run; then exit 1; fi
   for path in init bin/bash ca-bundle.crt zoneinfo; do
     test ! -L "${plain}/$path"
   done

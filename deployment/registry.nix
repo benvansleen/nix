@@ -73,6 +73,7 @@ in
       nodes = builtins.attrNames (targets name);
       rev = revision name;
       volume = "entrypoint-${name}";
+      account = runtime.account or null;
     in
     {
       inherit name;
@@ -118,6 +119,14 @@ in
             securityContext = {
               readOnlyRootFilesystem = !writableRoot;
               capabilities.drop = [ "ALL" ];
+            }
+            // lib.optionalAttrs ((runtime.user or null) == null) {
+              runAsNonRoot = true;
+              allowPrivilegeEscalation = false;
+            }
+            // lib.optionalAttrs (account != null) {
+              runAsUser = account.uid;
+              runAsGroup = account.gid;
             };
             volumeMounts = {
               "/nix/store" = {

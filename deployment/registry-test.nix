@@ -40,9 +40,32 @@ let
       name = "web";
       package = _: throw "rendering must not build the workload";
     }).podSpec.containers.web;
+  nonroot =
+    (registry.mkNixContainer {
+      name = "web";
+      package = _: throw "rendering must not build the workload";
+      runtime.account = {
+        uid = 10553;
+        gid = 10553;
+        name = "web";
+        group = "web";
+        home = "/data";
+      };
+    }).podSpec.containers.web;
 in
+assert
+  nonroot.securityContext == {
+    runAsUser = 10553;
+    runAsGroup = 10553;
+    runAsNonRoot = true;
+    allowPrivilegeEscalation = false;
+    readOnlyRootFilesystem = true;
+    capabilities.drop = [ "ALL" ];
+  };
 assert registry.image == "localhost/nix-workload:v2";
 assert web.image == registry.image;
+assert web.securityContext.runAsNonRoot;
+assert !web.securityContext.allowPrivilegeEscalation;
 assert web.imagePullPolicy == "Never";
 assert web.command == [ "/entrypoint/run" ];
 assert revision one == revision two;

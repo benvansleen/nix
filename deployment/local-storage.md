@@ -112,7 +112,7 @@ back up both copies and reconcile data before reverting to host paths.
 Generation rollback only changes manifests and binaries. Do not deploy a
 pre-storage generation once claims exist without reviewing namespace pruning.
 
-## 5. Manual retirement, then `0442c68` or review tip
+## 5. Manual retirement, then `0442c68` or storage review commit `2294757`
 
 This is a rollback boundary. Confirm every consumer including out-of-repo
 workloads, detached volumes, backups and snapshots. Check pending claims with

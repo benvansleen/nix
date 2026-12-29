@@ -79,6 +79,11 @@ preview; it doesn't stage binaries, change labels or verify rollout health.
 
 ## Provisioning the workload image
 
+On `production/k3s-nonroot`, complete the storage runbook through `2294757`
+first. Use `c7658f0` for image provisioning and the non-root branch tip for
+workload activation. Skip intermediate launcher commits. Keep a verified
+post-Longhorn, pre-runtime deployment generation available for rollback.
+
 For clusters already using revision entrypoints, switch the **image
 provisioning** NixOS commit on every node before activating the workload
 image change. The provisioning commit leaves existing manifests alone.
@@ -128,7 +133,34 @@ runtime = {
 
 Tini runs as PID 1, forwards signals to its direct child, reaps orphans and
 returns the child's exit status. Application wrappers must `exec` their
-long-running process. For privileged preparation, declare the final identity:
+long-running process. By default Kubernetes enforces non-root startup with
+privilege escalation disabled. For a named identity use:
+
+```nix
+runtime.account = self.constants.users.ben;
+```
+
+The account provides `uid`, `gid`, `name`, `group`, `home` and optional
+`description`. The launcher starts with that UID/GID. Immutable passwd and
+group files are available under `/entrypoint/etc` for explicit FHS binds.
+OpenCode uses those files, a writable `/tmp` emptyDir, and its existing home
+mount. Its nested Bubblewrap process needs user namespaces. Check service
+discovery, a shell command, and session persistence on both hosts.
+
+Before activation verify the local PVs support kubelet `fsGroup` changes.
+OpenCode uses supplementary group 10554 for data, separate from host `users`.
+Unbound runs as 10553:10553 with RuntimeDefault seccomp. DNS pod group 10553
+applies to **all three DNS claims**, including Pi-hole data. Check these
+groups are unused on the hosts. First mount can change group ownership and
+permissions recursively. Back up metadata as well as contents. After switching
+check trust-anchor updates, DNSSEC, LAN DNS and DHCP. If reverting, stop writers
+and verify root can write the Unbound directory and key with capabilities
+dropped; restore original ownership where necessary. A rollback does not
+restore filesystem metadata.
+
+Pi-hole remains the explicit root-start exception for cron, initialization
+and ambient network capabilities. Its privilege-drop interface is separate
+from `account`:
 
 ```nix
 runtime = {
@@ -155,7 +187,7 @@ the corresponding facility is enabled: `shell` supplies `/bin/sh` and
 `/bin/bash`, `certificates` supplies the CA bundle and `SSL_CERT_FILE`,
 and `timezones` supplies zoneinfo and `TZDIR`. The launcher's internal
 Nix-store Bash interpreter does not require `shell = true`. Applications
-still own account files, writable volumes and any additional FHS setup.
+still own writable volumes and any additional FHS setup.
 
 Run `nix build --no-link .#checks.x86_64-linux.deployment-image
 .#checks.x86_64-linux.deployment-runtime` and repeat for `aarch64-linux`.

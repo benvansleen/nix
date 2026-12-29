@@ -62,8 +62,16 @@ let
         ${pkgs.busybox}/bin/crond -c /etc/crontabs
       '';
   };
+  unboundAccount = {
+    name = "unbound";
+    group = "unbound";
+    uid = 10553;
+    gid = 10553;
+    home = "/var/lib/unbound";
+  };
   unbound = self.lib.mkNixContainer {
     name = "unbound";
+    runtime.account = unboundAccount;
     runtime.certificates = true;
     package =
       pkgs:
@@ -346,6 +354,11 @@ in
                     unbound.podSpec
                     {
                       hostNetwork = true;
+                      # fsGroup applies to all supported volumes in this pod.
+                      securityContext = {
+                        fsGroup = unboundAccount.gid;
+                        fsGroupChangePolicy = "OnRootMismatch";
+                      };
                       automountServiceAccountToken = false;
                       dnsPolicy = "Default";
                       containers = {
@@ -417,8 +430,7 @@ in
                             cpu = "25m";
                             memory = "48Mi";
                           };
-                          # The persistent DNSSEC trust anchor is owned by root.
-                          securityContext.runAsUser = 0;
+                          securityContext.seccompProfile.type = "RuntimeDefault";
 
                           ports.unbound.containerPort = 15335;
                           volumeMounts = {

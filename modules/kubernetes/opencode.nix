@@ -5,16 +5,11 @@ let
   # Identity of the account whose files the server operates on,
   # declared once in modules/flake/constants.nix.
   user = self.constants.users.ben;
-  userUid = user.uid;
-  userGid = user.gid;
   # pkgs.opencode is the jailed wrapper (see overlays.jailed); the pod must
   # run the unjailed binary directly.
   server = self.lib.mkNixContainer {
     name = "opencode";
-    runtime.user = userUid;
-    runtime.group = userGid;
-    # The entrypoint populates FHS paths before dropping privileges.
-    writableRoot = true;
+    runtime.account = user;
     package =
       pkgs:
       # FHS root for the server and everything it spawns (shell tool,
@@ -41,14 +36,12 @@ let
           "--ro-bind"
           "/nix"
           "/nix"
-          # The workload image has no passwd/group or CA certs (FHS
-          # skips its own ssl/ expecting the host's); the entrypoint
-          # generates the former under /data/fhs-etc at runtime.
+          # Bind immutable account files inside the FHS namespace.
           "--ro-bind"
-          "/data/fhs-etc/passwd"
+          "/entrypoint/etc/passwd"
           "/etc/passwd"
           "--ro-bind"
-          "/data/fhs-etc/group"
+          "/entrypoint/etc/group"
           "/etc/group"
           "--ro-bind"
           "${pkgs.cacert}/etc/ssl/certs"
@@ -56,39 +49,6 @@ let
         ];
       };
     executable = "opencode-fhs";
-    runtime.setup = pkgs: /* sh */ ''
-      export PATH=${
-        pkgs.lib.makeBinPath [
-          pkgs.bash
-          pkgs.coreutils
-          pkgs.util-linux
-        ]
-      }:"''${PATH:-/bin}"
-      uid=${toString userUid}
-      # Primary gid from the user config, not $HOME's group: only
-      # the creator's gid is mapped in the FHS user namespace, and
-      # this makes created files land with the user's primary
-      # group on the host.
-      gid=${toString userGid}
-
-      # Root phase: normalize /data ownership for the unprivileged
-      # server. kubelet creates the hostPath root-owned and does not
-      # apply fsGroup to hostPath volumes
-      chown -R "$uid:$gid" /data
-
-      # The workload image has no passwd/group; generate them for the
-      # FHS binds (see extraBwrapArgs).
-      mkdir -p /data/fhs-etc
-      printf '%s\n' \
-        'root:x:0:0:root:/root:/bin/sh' \
-        "${user.name}:x:$uid:$gid:${user.description}:$HOME:/bin/sh" \
-        > /data/fhs-etc/passwd
-      printf '%s\n' \
-        'root:x:0:' \
-        "${user.group}:x:$gid:${user.name}" \
-        "${user.name}:x:$uid:${user.name}" \
-        > /data/fhs-etc/group
-    '';
   };
   # A DaemonSet pod cannot be labelled by node, so generate one DaemonSet
   # per registered host; each is pinned by nodeSelector and labelled by node.
@@ -183,6 +143,11 @@ in
                             # only trusts tailscale0/lo/flannel.1, which keeps
                             # 4096 off the LAN.
                             hostNetwork = true;
+                            securityContext = {
+                              # Keep PVC group access separate from the host's users group.
+                              fsGroup = 10554;
+                              fsGroupChangePolicy = "OnRootMismatch";
+                            };
                             dnsPolicy = "ClusterFirstWithHostNet";
                             nodeSelector."kubernetes.io/hostname" = node;
                             automountServiceAccountToken = false;
@@ -209,21 +174,6 @@ in
                                   memory = "4Gi";
                                 };
                               };
-                              # Root solely for the entrypoint setup
-                              # phase (chown + fhs); setpriv drops to
-                              # the home owner before exec'ing fhs
-                              securityContext = {
-                                runAsUser = 0;
-                                allowPrivilegeEscalation = false;
-                                capabilities = {
-                                  add = [
-                                    "CHOWN"
-                                    "DAC_OVERRIDE"
-                                    "SETUID"
-                                    "SETGID"
-                                  ];
-                                };
-                              };
                               env = {
                                 HOME.value = cfg.homeDir;
                                 # DB, auth and logs live on the node-local
@@ -236,8 +186,10 @@ in
                               livenessProbe.tcpSocket.port = "http";
                               volumeMounts.${cfg.homeDir}.name = "home";
                               volumeMounts."/data".name = "data";
+                              volumeMounts."/tmp".name = "tmp";
                             };
                             volumes = {
+                              tmp.emptyDir = { };
                               home.hostPath = {
                                 path = cfg.homeDir;
                                 type = "Directory";
