@@ -215,9 +215,13 @@ def main() -> None:
             return
         sp.run(["systemctl", "is-active", "--quiet", "k3s.service"], check=True)
         image = checked(r"[a-z0-9][a-zA-Z0-9./:_-]+", req["image"])
+        # Avoid crictl's noisy fallback search on nodes without a config.
+        config = Path("/etc/crictl.yaml")
         sp.run(
             [
                 "crictl",
+                "--config",
+                str(config) if config.exists() else os.devnull,
                 "--runtime-endpoint",
                 "unix:///run/k3s/containerd/containerd.sock",
                 "inspecti",
