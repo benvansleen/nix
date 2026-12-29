@@ -1,6 +1,7 @@
 { lib, ... }:
+
 {
-  options.workloadControllers = lib.mkOption {
+  flake.modules.kubernetes.workloads.options.workloadControllers = lib.mkOption {
     default = { };
     type =
       with lib.types;

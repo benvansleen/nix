@@ -22,6 +22,7 @@
               fi
             '';
           };
+          meta.description = "Rebuild a host's facter report into secrets/hosts/<host>/facter.json";
         };
       };
     };

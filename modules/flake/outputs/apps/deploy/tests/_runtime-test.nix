@@ -1,6 +1,6 @@
 { pkgs }:
 let
-  mk = import ./runtime.nix {
+  mk = import ../_runtime.nix {
     inherit pkgs;
     name = "probe";
     entrypoint = "${pkgs.python3}/bin/python3";
@@ -24,7 +24,7 @@ let
     exec ${pkgs.lib.getExe' pkgs.util-linux "setpriv"} --no-new-privs -- "$@"
   '';
   setup =
-    import ./runtime.nix
+    import ../_runtime.nix
       {
         pkgs = pkgs // {
           util-linux = checkDrop;
@@ -117,8 +117,8 @@ pkgs.runCommand "check-workload-runtime" { } ''
   ${direct}/run -c 'import sys; assert sys.argv[1:] == ["a b", "", "--flag"]' "a b" "" --flag
   # The Nix builder already has PID 1. Exercise Tini's equivalent subreaper mode.
   export TINI_SUBREAPER=1
-  ${pkgs.python3}/bin/python3 ${../test_runtime.py} ${plain}/run
-  ${pkgs.python3}/bin/python3 ${../test_runtime.py} ${setup}/run
+  ${pkgs.python3}/bin/python3 ${./test_runtime.py} ${plain}/run
+  ${pkgs.python3}/bin/python3 ${./test_runtime.py} ${setup}/run
   ${failed}/run -c 'raise SystemExit(42)' && exit 1 || test "$?" = 1
   touch "$out"
 ''

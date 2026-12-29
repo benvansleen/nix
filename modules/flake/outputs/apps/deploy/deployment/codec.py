@@ -8,7 +8,8 @@ _decoder = msgspec.json.Decoder[History](History)
 
 
 def encode(state: History) -> str:
-    return msgspec.json.encode(state, enc_hook=dict).decode()
+    encoded = msgspec.json.encode(state, enc_hook=dict)
+    return encoded.decode()
 
 
 def decode(raw: str) -> History:
@@ -16,8 +17,10 @@ def decode(raw: str) -> History:
     numbers = [g.number for g in state.generations]
     if numbers != sorted(set(numbers)) or any(n < 1 for n in numbers):
         raise ValueError("invalid generation order")
+
     if numbers or state.stable is not None:
         state.generation(state.stable)
+
     if state.current is None and (numbers or state.previous is not None):
         raise ValueError("missing current deployment")
     if (state.history[-1].id if state.history else None) != state.current:
@@ -28,6 +31,7 @@ def decode(raw: str) -> History:
         raise ValueError("invalid generation provenance")
     if isinstance(state.pending, Aborting) and not state.active:
         raise ValueError("nothing to restore")
+
     if state.pending:
         a = state.pending.attempt
         op = a.operation
@@ -39,4 +43,5 @@ def decode(raw: str) -> History:
                 target.plan,
             ):
                 raise ValueError("invalid rollback target")
+
     return state

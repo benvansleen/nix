@@ -18,6 +18,7 @@
     "jail": "git+https://git.sr.ht/~alexdavid/jail.nix",
     "lanzaboote": "github:nix-community/lanzaboote",
     "libfprint": "github:vojtapl/libfprint",
+    "local-path-provisioner": "github:rancher/local-path-provisioner",
     "nix-index-database": "github:nix-community/nix-index-database",
     "nixhelm": "github:farcaller/nixhelm",
     "nixidy": "github:arnarg/nixidy",
@@ -214,6 +215,21 @@
     "narHash": "sha256-Wpc694dAEJ/90JA96GxTF1JeEnt6RXxBapw4CeH+3Mk=",
     "lastModified": 1796847962,
     "public": true
+  },
+  "local-path-provisioner": {
+    "type": "github",
+    "owner": "rancher",
+    "repo": "local-path-provisioner",
+    "rev": "21f7208e29e88c314e9bf29829860c44831bd57d",
+    "narHash": "sha256-gBE/PTr6ZB/S8ifiK9VrofjtUFQcCQVU8Qew/csPVVg=",
+    "lastModified": 1797204765,
+    "archive": {
+      "hash": "sha256-pdcTR6fcrou9as/YEotA7VX5iZUTGU24oJ6pklARUas=",
+      "outHash": "sha256-+/iHNnlYVlEMY0YDwawpuyBWn4jSCcNjiLFBuwWzD+8="
+    },
+    "public": true,
+    "tag": "v0.0.39",
+    "version": "0.0.39"
   },
   "nix-index-database": {
     "type": "github",

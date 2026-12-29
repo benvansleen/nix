@@ -543,9 +543,7 @@ pathlib.Path(__file__).with_name("received").write_text(sys.stdin.read())
         # Deliver a terminal-style signal to an isolated process group. The
         # real guarded child must survive the first signal to return success.
         for forced in (False, True):
-            script = (
-                f"from test_deploy import Tests; Tests().exercise_interrupt({forced})"
-            )
+            script = f"from tests.test_deploy import Tests; Tests().exercise_interrupt({forced})"
             result = subprocess.run(
                 [sys.executable, "-B", "-c", script],
                 check=False,

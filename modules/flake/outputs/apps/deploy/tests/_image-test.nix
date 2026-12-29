@@ -1,6 +1,6 @@
 { pkgs }:
 let
-  image = import ./image.nix;
+  image = import ../_image.nix;
   archive = builtins.head (image.images pkgs);
 in
 pkgs.runCommand "check-workload-image" { } ''

@@ -17,7 +17,7 @@ let
       *) exit 0 ;;
     esac
   '';
-  preview = import ./diff.nix {
+  preview = import ../_diff.nix {
     inherit inputs lib;
     pkgs = pkgs // {
       kubectl = client;

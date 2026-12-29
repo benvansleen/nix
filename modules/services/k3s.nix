@@ -83,12 +83,12 @@
                   ]
                 } \
                 HOME=/root KUBECONFIG=/etc/rancher/k3s/k3s.yaml \
-                ${pkgs.python3}/bin/python3 -I ${../../deployment/helper.py} ${config.services.k3s.role}
+                ${pkgs.python3}/bin/python3 -I ${../flake/outputs/apps/deploy/deployment/helper.py} ${config.services.k3s.role}
             '';
           in
           {
             services.k3s = {
-              images = (import ../../deployment/image.nix).images pkgs;
+              images = (import ../flake/outputs/apps/deploy/_image.nix).images pkgs;
               tokenFile = config.sops.secrets.k3s_token.path;
               extraFlags =
                 lib.optionals cfg.useTailscale [
@@ -349,6 +349,7 @@
           k3s-pihole
           k3s-searx
           k3s-tailscale-operator
+          k3s-local-storage
         ];
 
         config = {
@@ -393,6 +394,7 @@
       {
         imports = with self.modules.nixos; [
           k3s-opencode
+          k3s-local-storage
         ];
 
         ## one-time from agent nodes:

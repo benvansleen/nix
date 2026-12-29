@@ -9,25 +9,27 @@ let
   # run the unjailed binary directly.
   server = self.lib.mkNixContainer {
     name = "opencode";
-    runtime.account = user;
-    runtime.certificates = true;
-    runtime.timezones = true;
-    runtime.fhs =
-      pkgs: with pkgs; [
-        opencode.unjailed
-        fd
-        git
-        nix
-        openssh
-        procps
-        ripgrep
-        util-linux
-        acl
-        attr
-        gmp
-        openssl
-        zlib
-      ];
+    runtime = {
+      account = user;
+      certificates = true;
+      timezones = true;
+      fhs =
+        pkgs: with pkgs; [
+          opencode.unjailed
+          fd
+          git
+          nix
+          openssh
+          procps
+          ripgrep
+          util-linux
+          acl
+          attr
+          gmp
+          openssl
+          zlib
+        ];
+    };
     package = pkgs: pkgs.opencode.unjailed;
     executable = "opencode";
   };
@@ -78,6 +80,7 @@ in
               app = "opencode";
               "opencode.vansleen.dev/node" = node;
             };
+            port = 4096;
           in
           lib.mkIf cfg.enable {
             nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
@@ -119,10 +122,10 @@ in
                           (lib.removeAttrs server.podSpec [ "affinity" ])
                           {
                             # hostNetwork so the host's own opencode client can
-                            # reach the server at 127.0.0.1:4096 (the jailed
+                            # reach the server at 127.0.0.1:${port} (the jailed
                             # client shares the host netns). The host firewall
                             # only trusts tailscale0/lo/flannel.1, which keeps
-                            # 4096 off the LAN.
+                            # ${port} off the LAN.
                             hostNetwork = true;
                             securityContext = {
                               # Keep PVC group access separate from the host's users group.
@@ -141,7 +144,7 @@ in
                                 "--hostname"
                                 "0.0.0.0"
                                 "--port"
-                                "4096"
+                                "${toString port}"
                               ];
                               resources = {
                                 requests = {
@@ -153,7 +156,7 @@ in
                                   # 4Gi: the agent legitimately runs
                                   # builds/evals in-pod; 1Gi OOM-killed
                                   # the container twice during evals.
-                                  memory = "4Gi";
+                                  memory = "8Gi";
                                 };
                               };
                               env = {
@@ -163,12 +166,14 @@ in
                                 XDG_DATA_HOME.value = "/data";
                                 SHELL.value = "/bin/sh";
                               };
-                              ports.http.containerPort = 4096;
+                              ports.http.containerPort = port;
                               readinessProbe.tcpSocket.port = "http";
                               livenessProbe.tcpSocket.port = "http";
-                              volumeMounts.${cfg.homeDir}.name = "home";
-                              volumeMounts."/data".name = "data";
-                              volumeMounts."/tmp".name = "tmp";
+                              volumeMounts = {
+                                ${cfg.homeDir}.name = "home";
+                                "/data".name = "data";
+                                "/tmp".name = "tmp";
+                              };
                             };
                             volumes = {
                               tmp.emptyDir = { };

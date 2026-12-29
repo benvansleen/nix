@@ -79,6 +79,7 @@
                   '') generators
                 )}
               '').outPath;
+            meta.description = "Regenerate nixidy CRD schemas into modules/kubernetes/_generated";
           };
       };
     };

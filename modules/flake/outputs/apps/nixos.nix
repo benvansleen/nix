@@ -25,6 +25,7 @@
                               previous-generation " -> " current-generation ":"))
                 (shell "${lib.getExe pkgs.dix}" diff previous-generation current-generation)))
           '';
+          meta.description = "Diff previous and current system closures";
         };
 
         boot-partition-space-remaining = {
@@ -32,6 +33,7 @@
           program = pkgs.writers.writeBashBin "boot-partition-space-remaining" { } /* sh */ ''
             echo "/boot utilization: $(df -P | grep /boot | awk '{ print $5 }')"
           '';
+          meta.description = "Check remaining space on /boot partition";
         };
 
         install-nixos = {
@@ -46,6 +48,7 @@
               nixos-install --flake "/nixos-config#$HOST"
             '';
           };
+          meta.description = "Partition, facter-scan, and install a named host (disko + nixos-install)";
         };
       };
     };

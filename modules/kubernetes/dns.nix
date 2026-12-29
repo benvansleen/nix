@@ -75,8 +75,10 @@ let
   };
   unbound = self.lib.mkNixContainer {
     name = "unbound";
-    runtime.account = unboundAccount;
-    runtime.certificates = true;
+    runtime = {
+      account = unboundAccount;
+      certificates = true;
+    };
     package =
       pkgs:
       pkgs.writeShellApplication {

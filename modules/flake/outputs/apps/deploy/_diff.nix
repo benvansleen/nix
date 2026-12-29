@@ -4,6 +4,7 @@
   env,
   lib,
 }:
+
 let
   # Reuse the pinned nixidy emitter with the server's rendered files and
   # local executables. Only this adapter receives the emitter's "apply" verb.

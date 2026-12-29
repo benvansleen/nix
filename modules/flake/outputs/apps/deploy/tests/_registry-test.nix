@@ -1,4 +1,5 @@
 { lib }:
+
 let
   host = arch: path: {
     config = {
@@ -14,7 +15,7 @@ let
   };
   revision =
     nodes:
-    (import ./registry.nix {
+    (import ../_registry.nix {
       inherit lib;
       self.nixosConfigurations = nodes;
     }).revision
@@ -29,7 +30,7 @@ let
     name = "laptop";
     entry = "/nix/store/new-entry";
   };
-  registry = import ./registry.nix {
+  registry = import ../_registry.nix {
     inherit lib;
     self.nixosConfigurations = two // {
       pi = host "aarch64-linux" { name = "pi"; };

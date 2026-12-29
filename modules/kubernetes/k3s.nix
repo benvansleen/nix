@@ -5,7 +5,6 @@
     { lib, ... }:
     {
       imports = with self.modules.kubernetes; [
-        ../../deployment/workloads.nix
         cert-manager
         descheduler
         gateway
@@ -16,6 +15,7 @@
         pihole
         searx
         tailscale-operator
+        workloads
       ];
 
       nixidy = {
@@ -131,7 +131,9 @@
           hash = "sha256-gZ4vp7BgHaej34AYy70wVYA5Ha/P5/3sn2BR0Kv6LoU=";
         };
 
-      inherit (import ../../deployment/registry.nix { inherit self lib; }) mkNixContainer;
+      inherit (import ../flake/outputs/apps/deploy/_registry.nix { inherit self lib; })
+        mkNixContainer
+        ;
 
       performanceFavoredPodSpec = labels: {
         affinity = preferPerformanceNodes;

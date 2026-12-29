@@ -4,6 +4,7 @@
   lib,
   pkgs,
 }:
+
 let
   inherit (registry)
     hosts

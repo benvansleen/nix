@@ -29,7 +29,7 @@
                 http_port = cfg.port;
               };
               # TODO: Preserve pre-26.05 behavior until this moves to explicit secret management.
-              security.secret_key = "SW2YcwTIb9zpOOhoPsMm";
+              security.secret_key = "";
             };
           };
           persist.directories = with config.services.grafana; [

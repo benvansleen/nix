@@ -1,4 +1,5 @@
 { self, lib }:
+
 let
   hosts = lib.mapAttrs' (_: h: lib.nameValuePair h.config.networking.hostName h) (
     lib.filterAttrs (_: h: h.config.services.k3s.enable or false) self.nixosConfigurations
@@ -38,7 +39,7 @@ let
     builtins.substring 0 16 (
       builtins.hashString "sha256" (builtins.unsafeDiscardStringContext (builtins.toJSON perSystem))
     );
-  image = (import ./image.nix).reference;
+  image = (import ./_image.nix).reference;
   runtimeClosure = lib.mapAttrs (
     _: h:
     h.pkgs.closureInfo {
@@ -87,7 +88,7 @@ in
           modules.k3s.workloads.${name} = {
             package = pkg;
             inherit entrypoint;
-            entrypointDrv = import ./runtime.nix { inherit pkgs name entrypoint; } runtime;
+            entrypointDrv = import ./_runtime.nix { inherit pkgs name entrypoint; } runtime;
           };
         };
       podSpec =
