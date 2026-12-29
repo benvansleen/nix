@@ -70,9 +70,7 @@ let
           # group on the host.
           gid=${toString userGid}
 
-          # Root phase: normalize /data ownership for the unprivileged 
-          # server. kubelet creates the hostPath root-owned and does not
-          # apply fsGroup to hostPath volumes
+          # Keep the existing ownership contract on migrated volumes.
           chown -R "$uid:$gid" /data
           mkdir -p /tmp
           chmod 1777 /tmp/
@@ -172,12 +170,6 @@ in
                     resources.requests.storage = "10Gi";
                   };
                 });
-                pods = lib.listToAttrs (
-                  map (
-                    node:
-                    lib.nameValuePair "bind-${node}" (import ../../deployment/bind-local.nix node [ (dataClaim node) ])
-                  ) nodes
-                );
                 daemonSets = lib.listToAttrs (
                   map (node: {
                     name = "opencode-${node}";
@@ -248,10 +240,7 @@ in
                                 path = cfg.homeDir;
                                 type = "Directory";
                               };
-                              data.hostPath = {
-                                path = "/var/lib/opencode";
-                                type = "DirectoryOrCreate";
-                              };
+                              data.persistentVolumeClaim.claimName = dataClaim node;
                             };
                           }
                         ];
