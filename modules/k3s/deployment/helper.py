@@ -205,20 +205,29 @@ def handle(req: dict[str, Any], server: bool) -> str:
             return json.dumps(reconcile(desired, req.get("required")))
         finally:
             os.close(fd)
-    if req.get("image"):
+    if req.get("image") or req.get("inventory"):
         sp.run(["systemctl", "is-active", "--quiet", "k3s.service"], check=True)
-        image = checked(r"[a-z0-9][a-zA-Z0-9./:_-]+", req["image"])
         config = Path("/etc/crictl.yaml")
+        cri = [
+            "crictl",
+            "--config",
+            str(config) if config.exists() else os.devnull,
+            "--runtime-endpoint",
+            "unix:///run/k3s/containerd/containerd.sock",
+        ]
+        if req.get("inventory") and not req.get("image"):
+            raw = sp.check_output([*cri, "images", "-o", "json"])
+            tags = sorted(
+                {
+                    tag
+                    for item in json.loads(raw)["images"]
+                    for tag in (item.get("repoTags") or [])
+                }
+            )
+            return json.dumps({**inspect(desired), "tags": tags})
+        image = checked(r"[a-z0-9][a-zA-Z0-9./:_-]+", req["image"])
         sp.run(
-            [
-                "crictl",
-                "--config",
-                str(config) if config.exists() else os.devnull,
-                "--runtime-endpoint",
-                "unix:///run/k3s/containerd/containerd.sock",
-                "inspecti",
-                image,
-            ],
+            [*cri, "inspecti", image],
             stdout=sp.DEVNULL,
             check=True,
         )

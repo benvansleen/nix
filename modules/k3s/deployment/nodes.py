@@ -50,6 +50,7 @@ def eligible(
 class Inspection(msgspec.Struct, frozen=True):
     missing: tuple[str, ...]
     valid: tuple[str, ...]
+    tags: tuple[str, ...] | None = None
 
 
 def desired_node(
@@ -203,14 +204,38 @@ class Production(Cluster):
             raise RuntimeError(f"{rev}: rebuilt artifacts differ from {ident}")
 
     def inspect(
-        self, node: str, desired: Desired, image: str | None = None
+        self,
+        node: str,
+        desired: Desired,
+        image: str | None = None,
+        *,
+        inventory: bool = False,
     ) -> Inspection:
         return msgspec.json.decode(
-            self.helper(node, "inspect", desired=asdict(desired), image=image),
+            self.helper(
+                node,
+                "inspect",
+                desired=asdict(desired),
+                image=image,
+                inventory=inventory,
+            ),
             type=Inspection,
         )
 
     def unavailable_images(self, node: str, images: tuple[str, ...]) -> list[str]:
+        if not images:
+            return []
+        try:
+            tags = self.inspect(node, Desired({}), inventory=True).tags
+        except (OSError, sp.CalledProcessError, msgspec.DecodeError) as exc:
+            print(f"  {node}: image inventory failed: {exc}", file=sys.stderr)
+            return list(images)
+        if tags is not None:
+            missing = sorted(set(images).difference(tags))
+            for image in missing:
+                print(f"  {node}: missing image {image}", file=sys.stderr)
+            return missing
+        # Older helpers ignore inventory. Require a successful inspecti per tag.
         unavailable = []
         for image in images:
             try:

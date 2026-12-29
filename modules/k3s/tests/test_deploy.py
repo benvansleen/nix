@@ -130,9 +130,20 @@ class Tests(unittest.TestCase):
             Production.check_images(backend, new, ("server", "agent"))
         backend.unavailable_images.assert_called_with("agent", ("helper", "image"))
 
+    def test_inventory_distinguishes_empty_from_legacy(self):
+        backend = Mock()
+        for tags, missing in [((), ["helper", "image"]), (("image",), ["helper"])]:
+            backend.inspect.return_value = Inspection((), (), tags)
+            self.assertEqual(
+                Production.unavailable_images(backend, "pi", ("helper", "image")),
+                missing,
+            )
+        self.assertEqual(backend.inspect.call_count, 2)
+
     def test_image_inspection_continues_after_failed_reference(self):
         backend = Mock()
         backend.inspect.side_effect = [
+            Inspection((), ()),
             subprocess.CalledProcessError(1, "inspect"),
             Inspection((), ()),
         ]

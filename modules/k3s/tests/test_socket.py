@@ -53,11 +53,31 @@ helper.serve(True)
                     if expected is None:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn(b"unsupported operation", result.stderr)
-                        with self.assertRaises(ValueError):
+                        with self.assertRaisesRegex(ValueError, "without a reply"):
                             reply.result()
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(json.loads(reply.result()), expected)
+
+    def test_inventory_reports_exact_tags(self):
+        request = {
+            "action": "inspect",
+            "inventory": True,
+            "desired": {"deployments": {}, "mounted": [], "cleanup": False},
+        }
+        images = [
+            {"repoTags": ["localhost/app:v3", "localhost/app:v2"]},
+            {"repoTags": None},
+        ]
+        with (
+            patch("subprocess.run"),
+            patch(
+                "subprocess.check_output", return_value=json.dumps({"images": images})
+            ) as cri,
+        ):
+            reply = json.loads(helper.handle(request, False))
+        self.assertEqual(reply["tags"], ["localhost/app:v2", "localhost/app:v3"])
+        self.assertEqual(cri.call_args.args[0][-3:], ["images", "-o", "json"])
 
     def test_no_apply_even_with_a_pinned_path(self):
         request = {

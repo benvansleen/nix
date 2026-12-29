@@ -12,7 +12,10 @@ def exchange(path: str, request: bytes) -> str:
         conn.sendall(request)
         conn.shutdown(socket.SHUT_WR)
         with conn.makefile("rb") as stream:
-            response = json.load(stream)
+            raw = stream.read()
+            if not raw:
+                raise ValueError("node helper closed the socket without a reply")
+            response = json.loads(raw)
     if not isinstance(response, str):
         raise TypeError("invalid node response")
     return response
