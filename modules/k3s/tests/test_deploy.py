@@ -214,14 +214,18 @@ pathlib.Path(__file__).with_name("received").write_text(sys.stdin.read())
             self.assertFalse((helper.ROOT / "workloads/web/abc").is_symlink())
 
     def test_helper_transport(self):
-        b = Mock(hostname="desktop", nodes={"desktop", "desktop.example"})
-        helper_cmd = ["sudo", "-n", "/run/current-system/sw/bin/k3s-nix"]
-        for action in ("inspect", "reconcile", "apply"):
+        b = Mock(
+            hostname="desktop",
+            server="desktop.example",
+            nodes={"desktop", "desktop.example"},
+        )
+        helper_cmd = ["/run/current-system/sw/bin/k3s-nix-client"]
+        for action in ("inspect", "reconcile"):
             Production.helper(b, "desktop", action)
             b.guarded.assert_called_with(
                 helper_cmd,
                 json.dumps({"action": action}),
-                900 if action == "apply" else 120,
+                120,
             )
         Production.helper(b, "desktop.example", "inspect")
         b.guarded.assert_called_with(
@@ -237,6 +241,22 @@ pathlib.Path(__file__).with_name("received").write_text(sys.stdin.read())
         )
         with self.assertRaises(ValueError):
             Production.helper(b, "unknown", "inspect")
+        for action in ("check", "apply"):
+            with self.assertRaises(ValueError):
+                Production.helper(b, "desktop", action)
+            Production.helper(b, b.server, action, cluster="uid")
+            argv, payload, timeout = b.guarded.call_args.args
+            self.assertEqual(
+                argv[-2:],
+                ["ben@desktop.example", "/run/current-system/sw/bin/k3s-nix-apply"],
+            )
+            self.assertEqual(json.loads(payload), {"action": action, "cluster": "uid"})
+            self.assertEqual(timeout, 900 if action == "apply" else 120)
+        b.hostname = b.server
+        Production.helper(b, b.server, "apply")
+        self.assertEqual(
+            b.guarded.call_args.args[0], ["/run/current-system/sw/bin/k3s-nix-apply"]
+        )
 
     def test_local_restore_without_copy(self):
         b = Mock(hostname="desktop")

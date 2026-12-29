@@ -230,7 +230,7 @@ The runtime check uses Tini's subreaper mode inside the build sandbox.
 
 ## Stage 1: provision the node socket
 
-Persistently activate the same NixOS revision on every server and agent.
+Persistently activate `84be5ba` on every server and agent.
 This adds `k3s-nix.socket`, the per-connection `k3s-nix@.service` and
 `k3s-nix-client`. The deployer still uses the sudo helper, including for
 apply. Keep that helper and its rule until the transport migration.
@@ -262,6 +262,28 @@ deployers should be members. Do not manually reconcile live state. The
 socket rejects `apply` even on the server. Revert to the previous host
 generation if needed; preserve all root-owned state.
 
+## Stage 2: switch transport and retire sudo
+
+From stage 1, verify `deploy status` has no pending operation and save
+the stable generation. Pause deployments during host activation. On the
+server, verify that `ben` can read `~/.kube/config` and traverse the
+root-owned `/nix/var/nix/gcroots/k3s/apply` directory. Do not change
+ownership of the pins. The NixOS `copy-kubeconfig` unit provisions the
+server user's administrator credentials.
+
+Activate the stage 2 NixOS revision on the server first. Verify as `ben`:
+
+```bash
+uid="$(printf '%s' '{"action":"inspect","identity":true}' | k3s-nix-client)"
+printf '{"action":"check","cluster":"%s"}' "$uid" | k3s-nix-apply
+```
+
+Then activate the same revision on both agents. Verify the stage 1 socket
+checks again and confirm `/run/current-system/sw/bin/k3s-nix` is gone.
+Use the new checkout for `nix run .#deploy.status` and `nix run .#deploy.diff`.
+No manifest change is required for this transport migration. To return to
+the old deployer, restore stage 1 on **all** nodes first.
+
 ## Operations
 
 The app expects an administrator's active kubectl context. It compares the
@@ -269,8 +291,12 @@ The app expects an administrator's active kubectl context. It compares the
 uses the local helper and local Nix store when the node name exactly matches
 the deployer's hostname. Run from the host as `ben` with the default Nix
 store. Other nodes require noninteractive SSH as `ben`, trusted host keys
-and Nix daemon trust. The helper runs through `sudo -n` with a fixed command and a clean
-environment. Trusted administrators control the recorded apply program.
+and Nix daemon trust. `k3s-nix-client` forwards inspection and reconciliation
+to the root service. The server-only `k3s-nix-apply` runs as `ben` with a
+clean environment. It compares the server user kubeconfig's cluster UID
+with the verified UID at startup and before each apply, and verifies the
+recorded store path against the deployment pin. Trusted administrators
+control the recorded program and retain Kubernetes administrator access.
 Workloads can read the whole host store. Keep secrets outside it.
 
 `nix run .#deploy --` takes one of:
@@ -303,7 +329,7 @@ generation has its own plan. Changing a timeout alone keeps the same
 artifact ID. Successful reactivation updates the active policy without
 rewriting an existing generation; numbered rollback uses its original policy.
 
-The node helper accepts `inspect`, `reconcile` and server-only `apply`.
+The root service accepts only `inspect` and `reconcile`.
 Staging reconciles retained bundles plus the candidate without pruning.
 After commit, the deployer protects mounts from live and terminating pods,
 withdraws obsolete labels and requests cleanup. Bundle, entrypoint and

@@ -104,6 +104,8 @@ class Production(Cluster):
             raise RuntimeError(
                 "kubectl context does not match the configured k3s server"
             )
+        self.cluster_uid = uid
+        self.helper(self.server, "check", cluster=uid)
         self.version = str(json.loads(self.k("get", "--raw=/version"))["gitVersion"])
 
     def guarded(
@@ -149,7 +151,14 @@ class Production(Cluster):
     def helper(self, node: str, action: str, **fields: Any) -> str:
         if node not in self.nodes:
             raise ValueError(f"{node}: outside current inventory")
-        argv = ["sudo", "-n", "/run/current-system/sw/bin/k3s-nix"]
+        if action in ("apply", "check"):
+            if node != self.server:
+                raise ValueError("manifest application requires the server")
+            argv = ["/run/current-system/sw/bin/k3s-nix-apply"]
+        elif action in ("inspect", "reconcile"):
+            argv = ["/run/current-system/sw/bin/k3s-nix-client"]
+        else:
+            raise ValueError("unknown node operation")
         if node != self.hostname:
             argv = [
                 "ssh",
@@ -305,7 +314,9 @@ class Production(Cluster):
                 raise RuntimeError(f"{role}: missing revision label before apply")
 
     def apply(self, plan: Plan) -> None:
-        output = self.helper(self.server, "apply", id=plan.id, apply=plan.apply)
+        output = self.helper(
+            self.server, "apply", cluster=self.cluster_uid, id=plan.id, apply=plan.apply
+        )
         counts: Counter[str] = Counter()
         for line in output.splitlines():
             action = line.rpartition(" ")[2]

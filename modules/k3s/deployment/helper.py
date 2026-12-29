@@ -198,7 +198,7 @@ def handle(req: dict[str, Any], server: bool) -> str:
         raise ValueError("unsupported operation on this node")
     desired = request(req, server)
     if action == "reconcile":
-        # Serialize socket instances and the transitional sudo transport.
+        # Serialize concurrent socket instances.
         fd = os.open(DATA, os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
@@ -246,22 +246,7 @@ def main() -> None:
         raise RuntimeError(
             "need root and root-owned /var/lib/k3s-nix; switch node prerequisites"
         )
-    server = sys.argv[1] == "server"
-    if sys.argv[2:] == ["socket"]:
-        serve(server)
-        return
-    if len(sys.argv) != 2:
-        raise ValueError("invalid transport")
-    req = json.load(sys.stdin)
-    if req["action"] == "apply" and server:
-        path = checked(STORE, req["apply"])
-        if os.readlink(
-            ROOT / "apply" / checked(ID, req["id"])
-        ) != path or not path.endswith("-k3s-apply"):
-            raise ValueError("apply package is not pinned for this deployment")
-        os.execv(path, [path])
-    else:
-        print(handle(req, server))
+    serve(sys.argv[1] == "server")
 
 
 if __name__ == "__main__":
