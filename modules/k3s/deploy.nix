@@ -9,11 +9,24 @@
 let
   inherit (k3sRegistry) server hosts;
   system = hosts.${server}.pkgs.stdenv.hostPlatform.system;
-  env = self.legacyPackages.${system}.nixidyEnvs.${system}.k3s;
+  serverPkgs = hosts.${server}.pkgs;
+  rendered = self.legacyPackages.${system}.nixidyEnvs.${system}.k3s;
+  applyScript = import ./_manifests.nix {
+    inherit inputs lib;
+    pkgs = serverPkgs;
+    env = rendered;
+    inherit (serverPkgs) kubectl;
+  };
+  env = rendered // {
+    declarativePackage = serverPkgs.runCommand "k3s-declarative" { } ''
+      mkdir "$out"
+      ln -s ${applyScript} "$out/apply"
+    '';
+  };
   deployment = import ./_plan.nix {
     registry = k3sRegistry;
     inherit env lib;
-    pkgs = hosts.${server}.pkgs;
+    pkgs = serverPkgs;
   };
   generationsToKeep = 10;
 in
