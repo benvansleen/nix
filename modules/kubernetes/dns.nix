@@ -180,6 +180,11 @@ in
       config =
         let
           cfg = config.modules.pihole;
+          claims = [
+            "pihole-etc"
+            "dnsmasq"
+            "unbound-state"
+          ];
           unbound-config = /* yaml */ ''
             server:
               username: ""
@@ -269,6 +274,16 @@ in
             createNamespace = true;
 
             resources = {
+              persistentVolumeClaims = lib.genAttrs claims (_: {
+                spec = {
+                  accessModes = [ "ReadWriteOnce" ];
+                  storageClassName = "local-persistent";
+                  resources.requests.storage = "1Gi";
+                };
+              });
+              pods.bind-dns =
+                import ../../deployment/bind-local.nix pihole.podSpec.nodeSelector."kubernetes.io/hostname"
+                  claims;
               configMaps.unbound-conf.data."unbound.conf" = unbound-config;
 
               httpRoutes.pihole.spec = lib.mkIf config.modules.gateway.enable {

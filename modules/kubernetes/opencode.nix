@@ -141,6 +141,7 @@ in
         config =
           let
             cfg = config.modules.opencode;
+            dataClaim = node: "opencode-${node}-data";
             podLabels = node: {
               app = "opencode";
               "opencode.vansleen.dev/node" = node;
@@ -164,6 +165,19 @@ in
               createNamespace = true;
 
               resources = {
+                persistentVolumeClaims = lib.genAttrs (map dataClaim nodes) (_: {
+                  spec = {
+                    accessModes = [ "ReadWriteOnce" ];
+                    storageClassName = "local-persistent";
+                    resources.requests.storage = "10Gi";
+                  };
+                });
+                pods = lib.listToAttrs (
+                  map (
+                    node:
+                    lib.nameValuePair "bind-${node}" (import ../../deployment/bind-local.nix node [ (dataClaim node) ])
+                  ) nodes
+                );
                 daemonSets = lib.listToAttrs (
                   map (node: {
                     name = "opencode-${node}";
