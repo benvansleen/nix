@@ -84,8 +84,8 @@ preview; it doesn't stage binaries, change labels or verify rollout health.
 
 ## Provisioning the workload image
 
-On `production/k3s-managed-claims`, complete the storage runbook through `58ede83`
-first. Use `a0d699a` for image provisioning and the managed-claims branch tip for
+On `production/k3s-rom-reactivation`, complete the storage runbook through `58ede83`
+first. Use `964bfc0` for image provisioning and the branch tip for
 workload activation. Skip intermediate launcher commits. Keep a verified
 post-Longhorn, pre-runtime deployment generation available for rollback.
 
@@ -97,10 +97,17 @@ to each k3s agent, including the server. The tag is shared across architectures.
 The image contains only directories and symlinks and defaults to UID/GID 65535 unless
 overridden by the pod. K3s still manages its own pod sandbox.
 
-Check each node locally after activation:
+Boot uses normal tmpfiles setup. Live activation runs `k3s-images.service`
+to reapply only the image rules and check the link against the expected
+archive directory. This verifies provisioning; import by k3s is asynchronous.
+Check each node locally after live activation, using standalone cri-tools:
 
 ```sh
-sudo k3s crictl inspecti localhost/nix-workload:v2
+systemctl status k3s-images.service --no-pager
+sudo ls -lah /var/lib/rancher/k3s/agent/images/nixos/
+sudo "$(nix build --no-link --print-out-paths nixpkgs#cri-tools)/bin/crictl" \
+  --config /dev/null --runtime-endpoint unix:///run/k3s/containerd/containerd.sock \
+  inspecti localhost/nix-workload:v2
 ```
 
 If missing, check `/var/lib/rancher/k3s/agent/images/nixos/` and

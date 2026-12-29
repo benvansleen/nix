@@ -10,7 +10,7 @@ Keep the runtime/image work separate. Read this runbook from the branch tip
 throughout: intermediate commits may lack it or contain obsolete instructions.
 
 ```sh
-git show production/k3s-managed-claims:deployment/local-storage.md
+git show production/k3s-rom-reactivation:deployment/local-storage.md
 git worktree add --detach ~/k3s-rollout 90d37ef
 cd ~/k3s-rollout
 ```
@@ -189,9 +189,9 @@ restoring Longhorn first. Use a forward fix based on the final stage.
 
 ## 7. Image provisioning and non-root activation
 
-Use `a0d699a` for NixOS activation on every node, combining host cleanup
-and image provisioning. Check `sudo k3s crictl inspecti localhost/nix-workload:v2`
-locally on all three. Then check out `production/k3s-managed-claims` with
-`git switch --detach production/k3s-managed-claims`. Follow the architecture
+Use `964bfc0` for NixOS activation on every node, combining host cleanup
+and image provisioning. Check the service and standalone `crictl` image
+inventory as described in [README.md](README.md) locally on all three.
+Then run `git switch --detach production/k3s-rom-reactivation`. Follow the architecture
 checks, group permission checks and workload rollout in [README.md](README.md).
 Skip the intermediate launcher commits. Expect another DNS interruption.
