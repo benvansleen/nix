@@ -72,6 +72,7 @@ class Backend(Protocol):
     def load(self) -> History: ...
     def save(self, state: History) -> None: ...
     def participants(self) -> Participants: ...
+    def check_images(self, plan: Plan, roles: Participants) -> None: ...
     def stage(self, role: Role, plan: Plan) -> None: ...
     def gate(self, plan: Plan, roles: Participants) -> None: ...
     def apply(self, plan: Plan) -> None: ...
@@ -126,8 +127,9 @@ def abort(backend: Backend, state: State[Aborting], roles: Participants) -> Stat
     if not state.active:
         raise ValueError("no current deployment")
     with phase("restoration staging"):
-        backend.save(state)
         plan = state.active.plan
+        backend.check_images(plan, roles)
+        backend.save(state)
         prepare(backend, plan, roles)
     with applying_manifests():
         backend.apply(plan)
@@ -158,6 +160,8 @@ def execute(
             return
         case Reconcile():
             with phase("reconciliation"):
+                if state.active:
+                    backend.check_images(state.active.plan, roles)
                 backend.reconcile(state, roles)
             return
         case Abort(restoring):
@@ -166,6 +170,8 @@ def execute(
         case Activate(staged, checkpoint):
             a = staged.pending.attempt
             roles = a.roles
+            with phase("image preflight"):
+                backend.check_images(a.plan, roles)
             print(
                 f"Staging {a.operation.git} on {', '.join(roles)} (stable: {state.stable})"
             )

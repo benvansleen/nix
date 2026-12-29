@@ -61,6 +61,10 @@ class Memory:
     def participants(self):
         return tuple(self.roles)
 
+    def check_images(self, plan, roles):
+        if self.failure == "images":
+            raise RuntimeError("image unavailable")
+
     def stage(self, role, plan):
         self.calls.append(role)
         if self.failure == role:
@@ -104,6 +108,39 @@ class Tests(unittest.TestCase):
         self.lab.failure = fail
         execute(self.lab, parse(command.split()), (plan, version))
         return self.lab.state
+
+    def test_image_failure_precedes_checkpoint_and_transfers(self):
+        with self.assertRaisesRegex(RuntimeError, "image unavailable"):
+            self.go("test", fail="images")
+        self.assertIsNone(self.lab.state.pending)
+        self.assertEqual(self.lab.calls, [])
+
+    def test_node_images_and_legacy_fallback(self):
+        state = self.go("switch")
+        plan = state.active.plan
+        legacy = encode(state).replace(',"images":[]', "")
+        self.assertEqual(decode(legacy).active.plan.id, plan.id)
+        self.assertEqual(plan.required_images("server"), ("image",))
+        runtime = replace(plan.runtime["agent"], images=("helper", "image"))
+        new = replace(plan, runtime={**plan.runtime, "agent": runtime})
+        self.assertNotEqual(new.id, plan.id)
+        backend = Mock()
+        backend.unavailable_images.side_effect = [[], ["helper"]]
+        with self.assertRaisesRegex(RuntimeError, "agent: helper"):
+            Production.check_images(backend, new, ("server", "agent"))
+        backend.unavailable_images.assert_called_with("agent", ("helper", "image"))
+
+    def test_image_inspection_continues_after_failed_reference(self):
+        backend = Mock()
+        backend.inspect.side_effect = [
+            subprocess.CalledProcessError(1, "inspect"),
+            Inspection((), ()),
+        ]
+        self.assertEqual(
+            Production.unavailable_images(backend, "pi", ("helper", "image")),
+            ["helper"],
+        )
+        backend.inspect.assert_called_with("pi", helper.Desired({}), "image")
 
     def test_args(self):
         for argv in [
@@ -390,6 +427,7 @@ pathlib.Path(__file__).with_name("received").write_text(sys.stdin.read())
             server="server",
         )
         b.get.return_value = {"spec": {"holderIdentity": "holder"}}
+        b.unavailable_images.return_value = ["image"]
         b.k.return_value = json.dumps(
             {
                 "items": [
@@ -404,6 +442,7 @@ pathlib.Path(__file__).with_name("received").write_text(sys.stdin.read())
         with contextlib.redirect_stdout(io.StringIO()) as out:
             Production.status(b)
         self.assertIn("Lease holder: holder", out.getvalue())
+        self.assertIn("Missing or unverifiable images: image", out.getvalue())
         b.k.assert_called_once_with("get", "nodes", "-o", "json")
         b.inspect.assert_called_once()
         b.sync.assert_not_called()

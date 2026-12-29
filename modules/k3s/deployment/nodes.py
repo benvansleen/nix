@@ -210,11 +210,37 @@ class Production(Cluster):
             type=Inspection,
         )
 
+    def unavailable_images(self, node: str, images: tuple[str, ...]) -> list[str]:
+        unavailable = []
+        for image in images:
+            try:
+                self.inspect(node, Desired({}), image)
+            except (OSError, sp.CalledProcessError) as exc:
+                print(f"  {node}: cannot verify {image}: {exc}", file=sys.stderr)
+                unavailable.append(image)
+        return unavailable
+
+    def check_images(self, plan: Plan, roles: Participants) -> None:
+        failures = []
+        for node in roles:
+            images = plan.required_images(node)
+            unavailable = self.unavailable_images(node, images)
+            print(
+                f"  {node}: {len(images) - len(unavailable)}/{len(images)} images verified"
+            )
+            failures.extend(f"{node}: {ref}" for ref in unavailable)
+        if failures:
+            raise RuntimeError(
+                "Missing or unverifiable images: "
+                + ", ".join(failures)
+                + ". Check node access and activate the matching NixOS configuration."
+            )
+
     def sync(self, node: str, desired: Desired, candidate: Plan | None = None) -> None:
         existing = json.loads(self.k("get", "node", node, "-o", "json"))["metadata"][
             "labels"
         ]
-        report = self.inspect(node, desired, candidate.image if candidate else None)
+        report = self.inspect(node, desired)
         valid = {gate_key(k) for k in report.valid}
         wanted = {gate_key(k) for k in (*desired.entries, *desired.mounted)}
         remove = {
@@ -365,6 +391,16 @@ class Production(Cluster):
         )
         nodes = json.loads(self.k("get", "nodes", "-o", "json"))["items"]
         for node in eligible(nodes, self.nodes, self.server):
+            images: set[str] = set()
+            for record in (state.active, p.attempt if p else None):
+                if record and node in record.plan.runtime:
+                    images.update(record.plan.required_images(node))
+            unavailable = self.unavailable_images(node, tuple(sorted(images)))
+            print(
+                node,
+                "Missing or unverifiable images:",
+                ", ".join(unavailable) or "none",
+            )
             desired = desired_node(
                 state, node, self.server, p.attempt.plan if p else None
             )

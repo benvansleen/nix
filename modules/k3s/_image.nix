@@ -48,9 +48,12 @@ in
   reference = "${current.name}:${current.tag}";
   images =
     pkgs:
-    map pkgs.dockerTools.buildImage [
-      current
-      v2
-      v1
+    let
+      retained = recipe: (pkgs.dockerTools.buildImage recipe) // { rollbackOnly = true; };
+    in
+    [
+      (pkgs.dockerTools.buildImage current)
+      (retained v2)
+      (retained v1)
     ];
 }

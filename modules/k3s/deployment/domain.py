@@ -28,6 +28,7 @@ class Entry:
 class Runtime:
     bundle: str
     entries: Mapping[str, Entry]
+    images: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "entries", MappingProxyType(dict(self.entries)))
@@ -65,6 +66,9 @@ class Plan:
     def __post_init__(self) -> None:
         object.__setattr__(self, "runtime", MappingProxyType(dict(self.runtime)))
         object.__setattr__(self, "policy", MappingProxyType(dict(self.policy)))
+        for role, runtime in self.runtime.items():
+            if runtime.images and self.image not in runtime.images:
+                raise ValueError(f"{role}: workload image absent from k3s images")
         for name, policy in self.policy.items():
             for role in policy.targets:
                 if (
@@ -73,11 +77,17 @@ class Plan:
                 ):
                     raise ValueError(f"{name}: missing runtime entries on {role}")
 
+    def required_images(self, role: Role) -> tuple[str, ...]:
+        return self.runtime[role].images or (self.image,)
+
     @property
     def id(self) -> DeploymentId:
         # Runtime observations (e.g. the server version) are not artifacts.
+        images = {n: r.images for n, r in self.runtime.items() if r.images}
         canonical = json.dumps(
             {
+                # Preserve IDs of historical plans without per-node images.
+                **({"images": images} if images else {}),
                 "runtime": {n: r.bundle for n, r in self.runtime.items()},
                 "environment": self.environment,
                 "declarative": self.declarative,

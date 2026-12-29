@@ -120,6 +120,18 @@ preview; it doesn't stage binaries, change labels or verify rollout health.
 
 ## Provisioning the workload image
 
+New plans record each node's `services.k3s.images` by `imageName:imageTag`.
+Only archives marked `rollbackOnly` are excluded. Before saving a new
+attempt or copying closures, the deployer checks every participating node
+through the installed socket helper. If a check fails, verify connectivity,
+activate the matching NixOS configuration and allow time for image import.
+Retry the original command for a new attempt, or `resume` for an existing one.
+
+`status` checks the union of current and pending requirements. Rollback and
+abort use the recorded target and current plans respectively. Older plans
+only record the workload image, so check storage images separately for those
+generations. `diff` skips image inspection.
+
 Complete the storage runbook through `58ede83` first. Use `01e703d` for
 v3 image provisioning and `aeb4643` for initial workload activation.
 Then follow [the storage image rollout](local-storage.md#8-native-storage-images).

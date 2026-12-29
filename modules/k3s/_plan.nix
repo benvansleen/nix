@@ -14,6 +14,17 @@ let
     ;
   runtime = lib.mapAttrs (node: h: {
     bundle = runtimeClosure.${node}.outPath;
+    images = lib.pipe h.config.services.k3s.images [
+      (lib.filter (image: !(image.rollbackOnly or false)))
+      (map (image: "${image.imageName}:${image.imageTag}"))
+      lib.unique
+      (lib.sort builtins.lessThan)
+      (
+        refs:
+        assert lib.elem registry.image refs;
+        refs
+      )
+    ];
     entries = lib.mapAttrs (name: w: {
       path = w.entrypointDrv.outPath;
       rev = revision name;
