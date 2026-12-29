@@ -6,6 +6,16 @@
 }:
 
 let
+  # kubectl passes two directories of extensionless YAML resources.
+  yamlDiff = pkgs.writeShellScript "k3s-yaml-diff" ''
+    set -eu
+    ${lib.getExe pkgs.difftastic} --override '*:yaml' --skip-unchanged \
+      --display side-by-side --background dark --color always \
+      --exit-code "$@" || exit "$?"
+    # Syntax-aware comparison can ignore byte changes. Preserve kubectl's
+    # unified diff and exit status when there were no syntactic changes.
+    exec ${pkgs.diffutils}/bin/diff -u -N "$@"
+  '';
   # Reuse the pinned nixidy emitter with the server's rendered files and
   # local executables. Only this adapter receives the emitter's "apply" verb.
   adapter = pkgs.writeShellScriptBin "kubectl" ''
@@ -53,6 +63,9 @@ pkgs.writeShellScript "k3s-diff" ''
     ]
   }:$PATH
   export K3S_DIFF_CONTEXT="''${1:?missing kubectl context}"
+  if [[ -t 1 && -z "''${NO_COLOR:-}" && -z "''${KUBECTL_EXTERNAL_DIFF:-}" ]]; then
+    export KUBECTL_EXTERNAL_DIFF=${yamlDiff}
+  fi
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   export K3S_DIFF_CHANGED="$work/changed"

@@ -46,7 +46,7 @@ The server environment and declarative packages are available under
 
 ```sh
 kubectl config current-context
-nix run .#deploy -- diff
+nix run .#deploy.diff
 ```
 
 This works before Phase 1. It contacts the selected Kubernetes API using
@@ -57,6 +57,9 @@ tree, including staged additions. Nix may use configured builders.
 The preview runs nixidy's manifest streams through `kubectl diff` with
 the same ownership labels, server-side CRD flags and prune selectors as
 apply. It skips the app-of-apps and refuses arbitrary post-process hooks.
+Interactive previews use Difftastic for side-by-side YAML highlighting.
+Set `NO_COLOR=1` or redirect stdout for kubectl's plain unified diff.
+An explicit `KUBECTL_EXTERNAL_DIFF` takes precedence in all modes.
 Exit codes: **0** unchanged, **1** differences, **2** preview error.
 Treat diff output as sensitive. Dry runs need appropriate API permissions.
 New namespaces or CRDs are never persisted, so dependent resources can
