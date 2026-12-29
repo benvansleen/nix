@@ -46,7 +46,7 @@
           containers = {
             disable-podman-dns = true;
           };
-          maybe.enable = true;
+          maybe.enable = false;
           pihole.enable = false;
           searx = {
             enable = false;

@@ -109,7 +109,7 @@
           services.emacs = {
             enable = true;
             package = emacs;
-            defaultEditor = true;
+            defaultEditor = false;
             socketActivation.enable = true;
             client.enable = true;
           };

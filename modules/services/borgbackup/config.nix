@@ -4,6 +4,7 @@
       desktop = {
         paths = [ "/persist" ];
         exclude = [
+          "/var/lib/rancher"
           "sh:**/llama/models/**"
           "sh:**/llama/llama-models/**"
           "sh:**/ollama/blobs/**"
@@ -16,11 +17,14 @@
       };
       laptop = {
         paths = [ "/persist" ];
-        exclude = [ ];
+        exclude = [
+          "/var/lib/rancher"
+        ];
       };
       pi = {
         paths = [ "/" ];
         exclude = [
+          "/var/lib/rancher"
           "/bin"
           "/boot"
           "/dev"
