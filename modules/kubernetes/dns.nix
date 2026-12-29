@@ -281,9 +281,6 @@ in
                   resources.requests.storage = "1Gi";
                 };
               });
-              pods.bind-dns =
-                import ../../deployment/bind-local.nix pihole.podSpec.nodeSelector."kubernetes.io/hostname"
-                  claims;
               configMaps.unbound-conf.data."unbound.conf" = unbound-config;
 
               httpRoutes.pihole.spec = lib.mkIf config.modules.gateway.enable {
@@ -446,21 +443,13 @@ in
                           ports.metrics.containerPort = 9167;
                         };
                       };
-                      volumes = {
-                        pihole-etc.hostPath = {
-                          path = "/etc/pihole";
-                          type = "DirectoryOrCreate";
+                      volumes =
+                        lib.genAttrs claims (name: {
+                          persistentVolumeClaim.claimName = name;
+                        })
+                        // {
+                          unbound-conf.configMap.name = "unbound-conf";
                         };
-                        dnsmasq.hostPath = {
-                          path = "/etc/dnsmasq.d";
-                          type = "DirectoryOrCreate";
-                        };
-                        unbound-conf.configMap.name = "unbound-conf";
-                        unbound-state.hostPath = {
-                          path = "/var/lib/unbound";
-                          type = "DirectoryOrCreate";
-                        };
-                      };
                     }
                   ];
                 };
