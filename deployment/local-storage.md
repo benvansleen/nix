@@ -6,7 +6,19 @@ from `90d37ef` with a clean tree. For each stage check out the indicated
 commit, run `nix run .#deploy -- diff` (1 means differences, 2 is failure),
 review all changes including unrelated drift, then `nix run .#deploy -- switch`
 and `nix run .#deploy -- status`. No cluster reset or server flag change.
-Keep the runtime/image work separate.
+Keep the runtime/image work separate. Read this runbook from the branch tip
+throughout: intermediate commits may lack it or contain obsolete instructions.
+
+```sh
+git show production/k3s-rom-reactivation:deployment/local-storage.md
+git worktree add --detach ~/k3s-rollout 90d37ef
+cd ~/k3s-rollout
+```
+
+For **each workload stage** below, use `git switch --detach <commit>`, then
+preview before stopping writers. Switch only after completing that stage's
+preparations. Record `nix run .#deploy -- generations` after successful switches.
+Avoid `deploy test` during migration: it also applies and prunes live resources.
 
 Before starting, verify the kubectl context, healthy deployment history,
 available space on each node, backups of the datastore and application data,
@@ -21,62 +33,70 @@ Check `kubectl -n local-path-storage rollout status deploy/local-path-provisione
 and `kubectl get sc local-persistent -o yaml`. Expect non-default, Retain,
 WaitForFirstConsumer. The deployer does not verify third-party controllers.
 Allow registry access for the controller, BusyBox helper and pause image.
-The existing persisted `/var/lib/k3s-nix/storage` subtree is outside workload
-GC. Local paths have no replication or enforced capacity quotas. Add them to
+The provisioner creates `storage` under `/var/lib/k3s-nix`, outside workload
+GC. On desktop and laptop, `findmnt -T /var/lib/k3s-nix` must show the
+impermanence-backed mount before provisioning. Verify it again after reboot.
+Check `noexec` compatibility with downloaded OpenCode tools. The Pi uses
+persistent ext4. Local paths have no replication or enforced capacity quotas. Add them to
 application-consistent backups; do not assume an existing job covers them.
 
 Test in a disposable namespace: create a `local-persistent` RWO claim,
 expect Pending before the first consumer, then mount it in a BusyBox pod
-with `runAsUser: 1000`, `runAsGroup: 1000`, `fsGroup: 1000` at pod level.
+with `runAsUser: 1000`, `runAsGroup: 100`, `fsGroup: 10554` at pod level.
 Write a marker, recreate the pod, and check the marker and node after reboot.
 Inspect the PV's `spec.local.path` and node affinity. Delete the test pod and
 claim and verify the PV becomes Released and data survives. Account for this
 retained directory and PV during manual cleanup. Stop on any mismatch.
 
-## 2. Move monitoring and prepare claims (`6cd141f`)
+## 2. Move monitoring and pre-bind claims (`f9557be`)
 
 Prometheus loses local history on pod replacement. Check `/-/ready`, targets,
 and Grafana queries. The old claim remains bound for rollback. Retention is
 at most roughly 48 hours or 3 GB of blocks; WAL and head also consume space.
 
-Claims live outside nixidy's pruning stream. Keep the namespaces intact.
-For each `(service,node)` pair (`opencode,desktop`, `opencode,laptop`,
-`dns,pi`), verify actual hostname labels and controller names first. Run:
+This switch creates five local PVCs and three temporary read-only consumers.
+Check for pre-existing claims of the same names **before** switching. Existing
+writers still use host paths. After the switch, check the consumers separately:
 
 ```sh
-set -eu
-service=opencode
-node=desktop
-manifest=$(mktemp)
-nix-instantiate --eval --strict --json deployment/local-claims.nix \
-  --argstr service "$service" --argstr node "$node" > "$manifest"
-kubectl apply -f "$manifest"
-rm "$manifest"
-kubectl -n "$service" wait --for=condition=Ready pod/bind-"$node" --timeout=180s
-kubectl -n "$service" get pvc -o wide
+kubectl -n opencode wait --for=condition=Ready pod/bind-desktop pod/bind-laptop --timeout=180s
+kubectl -n dns wait --for=condition=Ready pod/bind-dns --timeout=180s
+kubectl get pvc -A -o wide
 kubectl get pv -o custom-columns='CLAIM:.spec.claimRef.name,PV:.metadata.name,PATH:.spec.local.path,NODE:.spec.nodeAffinity.required.nodeSelectorTerms[*].matchExpressions[*].values'
-kubectl -n "$service" delete pod bind-"$node" --wait
 ```
 
 Check every claim is Bound to a **new**, empty local directory on the correct
-node with Retain. Record the mapping. Future hosts also need claims before
-activation. A missing claim blocks scheduling; never replace a lost binding
-with a fresh claim until the retained volume has been investigated.
+node with Retain. Record PV names, UIDs, paths and affinity. Leave binding pods
+in place during copying; nixidy prunes them at cutover. Future hosts get claims
+from the OpenCode node list and bind on first application use.
 
-## 3. Copy and switch OpenCode (`08d098c`)
+## 3. Copy and switch OpenCode (`3364657`)
 
-Stop clients. Save the current DaemonSet definitions and delete just the two
-OpenCode DaemonSets with `--cascade=foreground --wait` so writers are gone.
+Stop clients. Save the current DaemonSet definitions outside the Git tree:
+
+```sh
+kubectl -n opencode get ds opencode-desktop opencode-laptop -o yaml > ~/opencode-before-migration.yaml
+kubectl -n opencode delete ds opencode-desktop opencode-laptop --cascade=foreground --wait
+kubectl -n opencode get pods -o wide
+```
+
 Verify no processes are using the sources. On each corresponding node copy
 `/var/lib/opencode` into `opencode-<node>-data` using the procedure below.
 Switch immediately afterwards. Verify both servers, existing sessions and
-home access. The home directory stays on the host.
+home access. The home directory stays on the host. Check both OpenCode bind
+pods are gone and the same PVCs and PVs are still bound.
 
-## 4. Copy and switch DNS (`f716f3e`)
+## 4. Copy and switch DNS (`548036c`)
 
 Prepare the build, registry images, independent DNS resolution and access by
-IP first. Schedule a DNS/DHCP outage. Scale `deployment/pihole` in `dns`
-to zero and wait for its pods to disappear. On the Pi copy:
+IP first. Schedule a DNS/DHCP outage.
+
+```sh
+kubectl -n dns scale deployment/pihole --replicas=0
+kubectl -n dns get pods -o wide
+```
+
+Wait for Pi-hole pods to disappear; `bind-dns` should remain. On the Pi copy:
 
 | Source | Claim |
 | --- | --- |
@@ -87,7 +107,8 @@ to zero and wait for its pods to disappear. On the Pi copy:
 Verify the trust anchor directory is root-owned and writable by Unbound,
 and the Pi-hole database is writable by 1000:1000. Restore the desired
 replica count via the switch. Verify LAN DNS, DNSSEC, DHCP leases, gravity,
-and logs. Recheck after a controlled reboot before retiring old storage.
+and logs. Verify `bind-dns` is gone. Recheck after a controlled reboot before
+retiring old storage.
 
 ### Copy procedure and recovery
 
@@ -109,10 +130,40 @@ Require no reported differences. Keep original directories and persistence
 rules during recovery. If interrupted before cutover, reapply the preceding
 generation to restore the controllers. After new writes, stop the new writers,
 back up both copies and reconcile data before reverting to host paths.
-Generation rollback only changes manifests and binaries. Do not deploy a
-pre-storage generation once claims exist without reviewing namespace pruning.
+### Rolling back across claim creation
 
-## 5. Manual retirement, then `0442c68` or review tip
+PVCs are normal nixidy resources. Removing an OpenCode host from the registry,
+removing an application, or rolling back before `f9557be` can prune its claims.
+Review `deploy diff` and compare the actual PVC inventory before any rollback.
+`Retain` preserves a Released PV and its files, not its claim or automatic
+rebinding. A new claim with the old name has a different UID and can receive
+empty storage. Stop writers and suspend deploys before recovery.
+
+To recover a Released PV, verify the old claim is gone, back up its data and
+inspect the recorded path, capacity, class and node affinity. Reserve the PV
+for the intended namespace/name by replacing its stale `spec.claimRef` with
+that namespace and name (no old UID or resourceVersion). Recreate the matching
+claim with `spec.volumeName` set to the retained PV before starting workloads.
+Verify Bound, original PV identity and file contents before resuming. If an
+empty replacement already bound, preserve any new writes before releasing it.
+Never clear claimRef on a Bound volume. This is exceptional recovery only.
+
+## 5. Release old metrics storage (`1e8dc88`)
+
+Before switching, inspect the **actual** PV, whose policy may differ from the
+current class. Export history if needed. Stop unless deletion is acceptable
+or the PV is verified Retain.
+
+```sh
+pv=$(kubectl -n monitoring get pvc prometheus-data-longhorn -o jsonpath='{.spec.volumeName}')
+kubectl get pv "$pv" -o wide
+```
+
+Expect only `monitoring/prometheus-data-longhorn` to be pruned. After switching,
+verify that claim is gone, inspect its PV and confirm all five local bindings.
+Do not reapply an older plan that would recreate the old metrics claim.
+
+## 6. Manual retirement, then `58ede83`
 
 This is a rollback boundary. Confirm every consumer including out-of-repo
 workloads, detached volumes, backups and snapshots. Check pending claims with
@@ -135,3 +186,12 @@ on all nodes after confirming no other iSCSI users. Inspect the old unmanaged
 `/usr/bin/iscsiadm` link and persisted Longhorn files separately; removing
 declarations does not erase them. Never roll back across uninstall without
 restoring Longhorn first. Use a forward fix based on the final stage.
+
+## 7. Image provisioning and non-root activation
+
+Use `964bfc0` for NixOS activation on every node, combining host cleanup
+and image provisioning. Check the service and standalone `crictl` image
+inventory as described in [README.md](README.md) locally on all three.
+Then run `git switch --detach production/k3s-rom-reactivation`. Follow the architecture
+checks, group permission checks and workload rollout in [README.md](README.md).
+Skip the intermediate launcher commits. Expect another DNS interruption.

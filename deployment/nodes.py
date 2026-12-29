@@ -9,14 +9,14 @@ import time
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import Any
+from typing import IO, Any
 
 import msgspec
 
 from .domain import DeploymentId, History, Participants, Plan, Role
 from .helper import Bundle, Desired
 from .kubernetes import LOCK, NS, PREFIX, Cluster, Resource, run
-from .nix import snapshot
+from .nix import nix_command, snapshot
 from .rollout import labels, verify
 
 
@@ -88,7 +88,8 @@ def gate_key(rel: str) -> str:
 
 
 class Production(Cluster):
-    def __init__(self) -> None:
+    def __init__(self, *, rom: bool) -> None:
+        self.rom = rom
         super().__init__(None, run("kubectl", "config", "current-context"))
         self.server = os.environ["K3S_DEPLOY_SERVER"]
         self.hostname = socket.gethostname()
@@ -105,7 +106,14 @@ class Production(Cluster):
             )
         self.version = str(json.loads(self.k("get", "--raw=/version"))["gitVersion"])
 
-    def guarded(self, argv: list[str], data: str = "", timeout: int = 120) -> str:
+    def guarded(
+        self,
+        argv: list[str],
+        data: str = "",
+        timeout: int = 120,
+        *,
+        stderr: IO[bytes] | None = None,
+    ) -> str:
         self.guard()
         with (
             tempfile.TemporaryFile(mode="w+") as request,
@@ -115,7 +123,11 @@ class Production(Cluster):
             request.seek(0)
             # The deployer handles terminal SIGINT and controls the child's lifetime.
             with sp.Popen(
-                argv, stdin=request, stdout=response, start_new_session=True
+                argv,
+                stdin=request,
+                stdout=response,
+                stderr=stderr,
+                start_new_session=True,
             ) as proc:
                 deadline = time.monotonic() + timeout
                 try:
@@ -178,7 +190,7 @@ class Production(Cluster):
             raise FileNotFoundError(
                 f"{ident}: dirty artifacts unavailable; deploy a new revision"
             )
-        if snapshot(rev)[0].id != ident:
+        if snapshot(rev, self.rom)[0].id != ident:
             raise RuntimeError(f"{rev}: rebuilt artifacts differ from {ident}")
 
     def inspect(
@@ -229,10 +241,10 @@ class Production(Cluster):
                         file=sys.stderr,
                     )
             if transfer and node != self.hostname:
-                self.guarded(
-                    ["nix", "copy", "--to", f"ssh://ben@{node}", *sorted(transfer)],
-                    timeout=1800,
-                )
+                with nix_command(
+                    self.rom, "copy", "--to", f"ssh://ben@{node}", *sorted(transfer)
+                ) as (argv, progress):
+                    self.guarded(argv, timeout=1800, stderr=progress)
             try:
                 verified = msgspec.json.decode(
                     self.helper(

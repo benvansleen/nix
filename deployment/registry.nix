@@ -38,18 +38,7 @@ let
     builtins.substring 0 16 (
       builtins.hashString "sha256" (builtins.unsafeDiscardStringContext (builtins.toJSON perSystem))
     );
-  sandbox =
-    h:
-    let
-      k3s = h.config.services.k3s.package;
-      images = lib.splitString "\n" (builtins.readFile "${k3s.src}/scripts/airgap/image-list.txt");
-    in
-    lib.findSingle (lib.hasInfix "/mirrored-pause:") (throw "Missing pause image in ${k3s.name}")
-      (throw "Ambiguous pause image in ${k3s.name}")
-      images;
-  image = lib.findSingle (_: true) (throw "No k3s hosts") (throw "Mismatched k3s sandbox images") (
-    lib.unique (map sandbox (builtins.attrValues hosts))
-  );
+  image = (import ./image.nix).reference;
   runtimeClosure = lib.mapAttrs (
     _: h:
     h.pkgs.closureInfo {
@@ -78,11 +67,13 @@ in
       package,
       executable ? null,
       writableRoot ? false,
+      runtime ? { },
     }:
     let
       nodes = builtins.attrNames (targets name);
       rev = revision name;
       volume = "entrypoint-${name}";
+      account = runtime.account or null;
     in
     {
       inherit name;
@@ -96,12 +87,7 @@ in
           modules.k3s.workloads.${name} = {
             package = pkg;
             inherit entrypoint;
-            entrypointDrv = pkgs.runCommand "${name}-entrypoint" { } ''
-              test -f ${lib.escapeShellArg entrypoint}
-              test -x ${lib.escapeShellArg entrypoint}
-              mkdir "$out"
-              ln -s ${lib.escapeShellArg entrypoint} "$out/run"
-            '';
+            entrypointDrv = import ./runtime.nix { inherit pkgs name entrypoint; } runtime;
           };
         };
       podSpec =
@@ -128,11 +114,19 @@ in
           };
           containers.${name} = {
             inherit image;
-            imagePullPolicy = "IfNotPresent";
+            imagePullPolicy = "Never";
             command = [ "/entrypoint/run" ];
             securityContext = {
               readOnlyRootFilesystem = !writableRoot;
               capabilities.drop = [ "ALL" ];
+            }
+            // lib.optionalAttrs ((runtime.user or null) == null) {
+              runAsNonRoot = true;
+              allowPrivilegeEscalation = false;
+            }
+            // lib.optionalAttrs (account != null) {
+              runAsUser = account.uid;
+              runAsGroup = account.gid;
             };
             volumeMounts = {
               "/nix/store" = {

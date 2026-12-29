@@ -46,6 +46,7 @@ in
         pkgs.runCommand "deployment-registry" { } "touch $out";
       checks.deployment-diff = import ../../../../deployment/diff-test.nix { inherit inputs lib pkgs; };
       checks.deployment-image = import ../../../../deployment/image-test.nix { inherit pkgs; };
+      checks.deployment-runtime = import ../../../../deployment/runtime-test.nix { inherit pkgs; };
       packages.k3s-diff = import ../../../../deployment/diff.nix {
         inherit
           inputs
@@ -71,6 +72,7 @@ in
                 pkgs.openssh
                 pkgs.kubectl
                 pkgs.nix
+                pkgs.rom
               ]
             }:$PATH
             export K3S_DEPLOY_SERVER=${lib.escapeShellArg server}

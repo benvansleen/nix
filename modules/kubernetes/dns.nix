@@ -6,64 +6,77 @@ let
   dhcp = true;
   pihole = self.lib.mkNixContainer {
     name = "pihole";
-    # The wrapper creates passwd, cron and FHS paths before dropping privileges.
+    runtime = {
+      user = 1000;
+      group = 1000;
+      setupAccount = {
+        name = "pihole";
+        group = "pihole";
+        description = "Pi-hole";
+        home = "/etc/pihole";
+      };
+      ambientCapabilities = [
+        "net_bind_service"
+        "net_raw"
+      ]
+      ++ (if dhcp then [ "net_admin" ] else [ ]);
+      shell = true;
+      certificates = true;
+      timezones = true;
+    };
+    # The wrapper creates cron and web paths before dropping privileges.
     writableRoot = true;
-    package =
+    package = pkgs: pkgs.pihole-ftl;
+    runtime.setup =
       pkgs:
       let
         webroot = pkgs.runCommand "pihole-webroot" { } ''
           mkdir -p "$out/admin"
           cp -r ${pkgs.pihole-web}/share/. "$out/admin/"
         '';
-      in
-      pkgs.writeShellApplication {
-        name = "pihole-server";
-        runtimeInputs = with pkgs; [
-          bash
-          coreutils
+        tools = pkgs.lib.makeBinPath [
+          pkgs.bash
+          pkgs.coreutils
           pkgs.pihole
-          pihole-ftl
-          util-linux
+          pkgs.pihole-ftl
+          pkgs.util-linux
         ];
-        text = /* sh */ ''
-          export TZDIR=${pkgs.tzdata}/share/zoneinfo
-          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
-          export FTLCONF_webserver_paths_webroot=${webroot}
-          export FTLCONF_webserver_paths_webhome=/admin/
-          # Match the persisted database and lease ownership from the Pi-hole image.
-          mkdir -p /bin /var/log/pihole /run/pihole /tmp /var/www /etc/crontabs /etc/ssl/certs
-          ln -sf "$SSL_CERT_FILE" /etc/ssl/certs/ca-certificates.crt
-          ln -sf ${pkgs.bash}/bin/bash /bin/sh
-          ln -sf ${pkgs.bash}/bin/bash /bin/bash
-          ln -sfT ${webroot} /var/www/html
-          ln -sfT /run /var/run
-          printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'pihole:x:1000:1000:Pi-hole:/etc/pihole:/bin/sh' > /etc/passwd
-          printf '%s\n' 'root:x:0:' 'pihole:x:1000:' > /etc/group
-          chmod 1777 /tmp
-          chown 1000:1000 /var/log/pihole /run/pihole /run
-          if [ ! -s /etc/pihole/gravity.db ]; then
-            chown 1000:1000 /etc/pihole
-            setpriv --reuid=1000 --regid=1000 --clear-groups pihole updateGravity
-          fi
-          setpriv --reuid=1000 --regid=1000 --clear-groups bash -c 'cat > /etc/pihole/versions' <<'EOF'
-          CORE_VERSION=v${pkgs.pihole.version}
-          WEB_VERSION=v${pkgs.pihole-web.version}
-          FTL_VERSION=v${pkgs.pihole-ftl.version}
-          EOF
-          cat > /etc/crontabs/pihole <<'EOF'
-          45 3 * * 0 pihole updateGravity >/var/log/pihole/pihole_updateGravity.log 2>&1
-          0 0 * * * pihole flush once quiet
-          EOF
-          ${pkgs.busybox}/bin/crond -c /etc/crontabs
-          caps="+net_bind_service,+net_raw${pkgs.lib.optionalString dhcp ",+net_admin"}"
-          exec setpriv --reuid=1000 --regid=1000 --clear-groups \
-            --inh-caps="$caps" --ambient-caps="$caps" \
-            pihole-FTL no-daemon
-        '';
-      };
+      in
+      /* sh */ ''
+        export PATH=${tools}:"''${PATH:-/bin}"
+        export FTLCONF_webserver_paths_webroot=${webroot}
+        export FTLCONF_webserver_paths_webhome=/admin/
+        # Match the persisted database and lease ownership from the Pi-hole image.
+        mkdir -p /var/log/pihole /run/pihole /var/www /etc/crontabs
+        ln -sfT ${webroot} /var/www/html
+        chown 1000:1000 /var/log/pihole /run/pihole /run
+        if [ ! -s /etc/pihole/gravity.db ]; then
+          chown 1000:1000 /etc/pihole
+          setpriv --reuid=1000 --regid=1000 --clear-groups pihole updateGravity
+        fi
+        setpriv --reuid=1000 --regid=1000 --clear-groups bash -c 'cat > /etc/pihole/versions' <<'EOF'
+        CORE_VERSION=v${pkgs.pihole.version}
+        WEB_VERSION=v${pkgs.pihole-web.version}
+        FTL_VERSION=v${pkgs.pihole-ftl.version}
+        EOF
+        cat > /etc/crontabs/pihole <<'EOF'
+        45 3 * * 0 pihole updateGravity >/var/log/pihole/pihole_updateGravity.log 2>&1
+        0 0 * * * pihole flush once quiet
+        EOF
+        ${pkgs.busybox}/bin/crond -c /etc/crontabs
+      '';
+  };
+  unboundAccount = {
+    name = "unbound";
+    group = "unbound";
+    uid = 10553;
+    gid = 10553;
+    home = "/var/lib/unbound";
   };
   unbound = self.lib.mkNixContainer {
     name = "unbound";
+    runtime.account = unboundAccount;
+    runtime.certificates = true;
     package =
       pkgs:
       pkgs.writeShellApplication {
@@ -73,7 +86,6 @@ let
           pkgs.unbound
         ];
         text = /* sh */ ''
-          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
           if [ ! -s /var/lib/unbound/root.key ]; then
             install -m 0644 ${pkgs.dns-root-data}/root.key /var/lib/unbound/root.key
           fi
@@ -225,7 +237,7 @@ in
               harden-large-queries: yes
               harden-referral-path: yes
               harden-algo-downgrade: yes
-              tls-cert-bundle: ${self.nixosConfigurations.pi.pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+              tls-cert-bundle: /entrypoint/ca-bundle.crt
 
               # useful when debugging
               verbosity: 1
@@ -346,10 +358,16 @@ in
                     unbound.podSpec
                     {
                       hostNetwork = true;
+                      # fsGroup applies to all supported volumes in this pod.
+                      securityContext = {
+                        fsGroup = unboundAccount.gid;
+                        fsGroupChangePolicy = "OnRootMismatch";
+                      };
                       automountServiceAccountToken = false;
                       dnsPolicy = "Default";
                       containers = {
                         pihole = {
+                          args = [ "no-daemon" ];
                           resources.requests = {
                             cpu = "50m";
                             memory = "96Mi";
@@ -416,8 +434,7 @@ in
                             cpu = "25m";
                             memory = "48Mi";
                           };
-                          # The persistent DNSSEC trust anchor is owned by root.
-                          securityContext.runAsUser = 0;
+                          securityContext.seccompProfile.type = "RuntimeDefault";
 
                           ports.unbound.containerPort = 15335;
                           volumeMounts = {

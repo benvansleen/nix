@@ -9,6 +9,11 @@ Back up application data and the k3s datastore before rollout. A rollback
 restores the recorded manifests and binaries, including charts and CRDs;
 it cannot reverse volume writes, schema migrations or cluster resets.
 
+When stderr is a terminal, the deployer displays Nix build and closure copy
+progress with the bundled ROM monitor. Use `nix run .#deploy -- switch --no-rom`
+for ordinary Nix output. Redirecting stderr also disables ROM. The outer
+`nix run` builds the deployer itself before the monitor starts.
+
 ## Review without deploying
 
 ```sh
@@ -79,10 +84,15 @@ preview; it doesn't stage binaries, change labels or verify rollout health.
 
 ## Provisioning the workload image
 
+On `production/k3s-fhs`, complete the storage runbook through `58ede83`
+first. Use `01e703d` for image provisioning and the branch tip for
+workload activation. Skip intermediate launcher commits. Keep a verified
+post-Longhorn, pre-runtime deployment generation available for rollback.
+
 For clusters already using revision entrypoints, switch the **image
 provisioning** NixOS commit on every node before activating the workload
 image change. The provisioning commit leaves existing manifests alone.
-`services.k3s.images` supplies a native `localhost/nix-workload:v2` archive
+`services.k3s.images` supplies a native `localhost/nix-workload:v3` archive
 to each k3s agent, including the server. The tag is shared across architectures.
 The image contains only directories and symlinks and defaults to UID/GID 65535 unless
 overridden by the pod. K3s still manages its own pod sandbox.
@@ -97,7 +107,7 @@ systemctl status k3s-images.service --no-pager
 sudo ls -lah /var/lib/rancher/k3s/agent/images/nixos/
 sudo "$(nix build --no-link --print-out-paths nixpkgs#cri-tools)/bin/crictl" \
   --config /dev/null --runtime-endpoint unix:///run/k3s/containerd/containerd.sock \
-  inspecti localhost/nix-workload:v2
+  inspecti localhost/nix-workload:v3
 ```
 
 If missing, check `/var/lib/rancher/k3s/agent/images/nixos/` and
@@ -111,12 +121,98 @@ Nix-native controller, including Pi-hole (Recreate). The helper checks each
 participant's local CRI image inventory before apply. `Never` forbids a
 registry fallback. `status` alone does not check the candidate image.
 
-Keep published tags immutable. The previous directory-only `v1` is still
+Keep published tags immutable. Both `v1` and `v2` are still
 provisioned for rollback. For a future version add a new definition in `image.nix`,
 keep the old definition in the `images` list alongside the new one, provision
 both, then update the reference. Retain archives while any retained plan or
 live pod needs them. For rollback to pre-migration generations, ensure their
 original pause image is still available too.
+
+## Workload runtime
+
+`mkNixContainer` runs `/entrypoint/run` with the pod's arguments. The
+entrypoint derivation pins the launcher and its dependencies, so changing
+the runtime changes the workload revision without rebuilding the base image.
+
+```nix
+runtime = {
+  init = true; # default; false for an application that provides its own init
+  shell = false;
+  certificates = false;
+  timezones = false;
+};
+```
+
+Tini runs as PID 1, forwards signals to its direct child, reaps orphans and
+returns the child's exit status. Application wrappers must `exec` their
+long-running process. By default Kubernetes enforces non-root startup with
+privilege escalation disabled. For a named identity use:
+
+```nix
+runtime.account = self.constants.users.ben;
+```
+
+The account provides `uid`, `gid`, `name`, `group`, `home` and optional
+`description`. The launcher starts with that UID/GID. Immutable passwd and
+group files resolve through v3 links to `/entrypoint/etc`. Pi-hole uses
+`setupAccount` to generate these files with its final numeric IDs before
+privileged setup runs.
+
+`runtime.fhs = pkgs: [ pkgs.git pkgs.nix ];` adds the filesystem output of
+`buildFHSEnv` to the revision. Include the application itself if child
+processes need it on PATH. The launcher sets PATH and LD_LIBRARY_PATH for
+the process tree, so native programs also see the selected libraries.
+Foreign helpers may require additional libraries. No Bubblewrap launcher,
+host daemon socket, or writable loader cache is needed. Prometheus omits
+this facility. OpenCode uses RuntimeDefault seccomp, a writable `/tmp`
+emptyDir and its existing home mount. Check service discovery, PTY, Git,
+Nix evaluation and session persistence on both hosts.
+
+Before activation verify the local PVs support kubelet `fsGroup` changes.
+OpenCode uses supplementary group 10554 for data, separate from host `users`.
+Unbound runs as 10553:10553 with RuntimeDefault seccomp. DNS pod group 10553
+applies to **all three DNS claims**, including Pi-hole data. Check these
+groups are unused on the hosts. First mount can change group ownership and
+permissions recursively. Back up metadata as well as contents. After switching
+check trust-anchor updates, DNSSEC, LAN DNS and DHCP. If reverting, stop writers
+and verify root can write the Unbound directory and key with capabilities
+dropped; restore original ownership where necessary. A rollback does not
+restore filesystem metadata.
+
+Pi-hole remains the explicit root-start exception for cron, initialization
+and ambient network capabilities. Its privilege-drop interface is separate
+from `account`:
+
+```nix
+runtime = {
+  user = 1000;
+  group = 100;
+  setup = pkgs: ''
+    ${pkgs.coreutils}/bin/chown 1000:100 /data
+  '';
+};
+```
+
+`setup` is shell text or a function from node packages to shell text. It
+runs as PID 1 under the container's initial security context, with strict
+shell errors. Exported variables persist. Let setup return normally; the
+runtime then uses `setpriv` to clear supplementary groups and switch to
+the specified UID/GID before launching Tini and the application. Both IDs
+must be positive and set together. Omit both to keep the container identity.
+The pod must explicitly grant the initial identity and capabilities needed
+for setup. Pi-hole also declares `ambientCapabilities` to retain the network
+capabilities it needs after dropping privileges. Tini does not supervise cron.
+
+The image maps `/var/run` to `/run`. Optional symlinks resolve only when
+the corresponding facility is enabled: `shell` supplies `/bin/sh` and
+`/bin/bash`, `certificates` supplies the CA bundle and `SSL_CERT_FILE`,
+and `timezones` supplies zoneinfo and `TZDIR`. The launcher's internal
+Nix-store Bash interpreter does not require `shell = true`. Applications
+still own writable volumes and any additional FHS setup.
+
+Run `nix build --no-link .#checks.x86_64-linux.deployment-image
+.#checks.x86_64-linux.deployment-runtime` and repeat for `aarch64-linux`.
+The runtime check uses Tini's subreaper mode inside the build sandbox.
 
 ## Operations
 

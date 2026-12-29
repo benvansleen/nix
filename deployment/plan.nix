@@ -58,6 +58,8 @@ let
         && lib.any (
           c:
           c.name == name
+          && (c.image or null) == registry.image
+          && (c.imagePullPolicy or null) == "Never"
           && (c.command or [ ]) == [ "/entrypoint/run" ]
           && lib.any (
             m: m.name == "entrypoint-${name}" && m.mountPath == "/entrypoint" && (m.readOnly or false)

@@ -5,97 +5,31 @@ let
   # Identity of the account whose files the server operates on,
   # declared once in modules/flake/constants.nix.
   user = self.constants.users.ben;
-  userUid = user.uid;
-  userGid = user.gid;
   # pkgs.opencode is the jailed wrapper (see overlays.jailed); the pod must
   # run the unjailed binary directly.
   server = self.lib.mkNixContainer {
     name = "opencode";
-    # The entrypoint populates FHS paths before dropping privileges.
-    writableRoot = true;
-    package =
-      pkgs:
-      let
-        # FHS root for the server and everything it spawns (shell tool,
-        # opencode-pty, downloaded helpers): upstream binaries expect
-        # system loader/lib paths (/lib64/ld-linux-*.so.*) that the
-        # pause image lacks. /nix must stay read-only (hostPath mount),
-        # hence the shadowing ro-bind in extraBwrapArgs.
-        fhs = pkgs.buildFHSEnv {
-          name = "opencode-fhs";
-          targetPkgs =
-            pkgs: with pkgs; [
-              cacert
-              fd
-              git
-              openssh
-              ripgrep
-              util-linux
-            ];
-          runScript = "${pkgs.opencode.unjailed}/bin/opencode";
-          extraBuildCommands = /* sh */ ''
-            ln -s ${pkgs.opencode.unjailed}/bin/opencode $out/usr/bin/opencode
-          '';
-          extraBwrapArgs = [
-            "--ro-bind"
-            "/nix"
-            "/nix"
-            # The pause image has no passwd/group or CA certs (FHS
-            # skips its own ssl/ expecting the host's); the entrypoint
-            # generates the former under /data/fhs-etc at runtime.
-            "--ro-bind"
-            "/data/fhs-etc/passwd"
-            "/etc/passwd"
-            "--ro-bind"
-            "/data/fhs-etc/group"
-            "/etc/group"
-            "--ro-bind"
-            "${pkgs.cacert}/etc/ssl/certs"
-            "/etc/ssl/certs"
-          ];
-        };
-      in
-      pkgs.writeShellApplication {
-        name = "opencode-server";
-        runtimeInputs = with pkgs; [
-          bash
-          coreutils
-          util-linux
-        ];
-        text = /* sh */ ''
-          uid=${toString userUid}
-          # Primary gid from the user config, not $HOME's group: only
-          # the creator's gid is mapped in the FHS user namespace, and
-          # this makes created files land with the user's primary
-          # group on the host.
-          gid=${toString userGid}
-
-          # Keep the existing ownership contract on migrated volumes.
-          chown -R "$uid:$gid" /data
-          mkdir -p /tmp
-          chmod 1777 /tmp/
-
-          # The pause image has no passwd/group; generate them for the
-          # FHS binds (see extraBwrapArgs).
-          mkdir -p /data/fhs-etc
-          printf '%s\n' \
-            'root:x:0:0:root:/root:/bin/sh' \
-            "${user.name}:x:$uid:$gid:${user.description}:$HOME:/bin/sh" \
-            > /data/fhs-etc/passwd
-          printf '%s\n' \
-            'root:x:0:' \
-            "${user.group}:x:$gid:${user.name}" \
-            "${user.name}:x:$uid:${user.name}" \
-            > /data/fhs-etc/group
-          # --service: register in $HOME's state dir (visible on the
-          # host through the home mount) and take the password from the
-          # host service config; clients discover us from there.
-          # Drop to the home owner before FHS (its user namespace maps
-          # the creator's uid/gid); caps clear on the uid change.
-          exec setpriv --reuid="$uid" --regid="$gid" --clear-groups \
-            ${fhs}/bin/opencode-fhs serve --service --hostname 0.0.0.0 --port 4096
-        '';
-      };
+    runtime.account = user;
+    runtime.certificates = true;
+    runtime.timezones = true;
+    runtime.fhs =
+      pkgs: with pkgs; [
+        opencode.unjailed
+        fd
+        git
+        nix
+        openssh
+        procps
+        ripgrep
+        util-linux
+        acl
+        attr
+        gmp
+        openssl
+        zlib
+      ];
+    package = pkgs: pkgs.opencode.unjailed;
+    executable = "opencode";
   };
   # A DaemonSet pod cannot be labelled by node, so generate one DaemonSet
   # per registered host; each is pinned by nodeSelector and labelled by node.
@@ -190,10 +124,25 @@ in
                             # only trusts tailscale0/lo/flannel.1, which keeps
                             # 4096 off the LAN.
                             hostNetwork = true;
+                            securityContext = {
+                              # Keep PVC group access separate from the host's users group.
+                              fsGroup = 10554;
+                              fsGroupChangePolicy = "OnRootMismatch";
+                            };
                             dnsPolicy = "ClusterFirstWithHostNet";
                             nodeSelector."kubernetes.io/hostname" = node;
                             automountServiceAccountToken = false;
                             containers.opencode = {
+                              securityContext.seccompProfile.type = "RuntimeDefault";
+                              # Register the service under the mounted home for host clients.
+                              args = [
+                                "serve"
+                                "--service"
+                                "--hostname"
+                                "0.0.0.0"
+                                "--port"
+                                "4096"
+                              ];
                               resources = {
                                 requests = {
                                   cpu = "100m";
@@ -205,21 +154,6 @@ in
                                   # builds/evals in-pod; 1Gi OOM-killed
                                   # the container twice during evals.
                                   memory = "4Gi";
-                                };
-                              };
-                              # Root solely for the entrypoint setup
-                              # phase (chown + fhs); setpriv drops to
-                              # the home owner before exec'ing fhs
-                              securityContext = {
-                                runAsUser = 0;
-                                allowPrivilegeEscalation = false;
-                                capabilities = {
-                                  add = [
-                                    "CHOWN"
-                                    "DAC_OVERRIDE"
-                                    "SETUID"
-                                    "SETGID"
-                                  ];
                                 };
                               };
                               env = {
@@ -234,8 +168,10 @@ in
                               livenessProbe.tcpSocket.port = "http";
                               volumeMounts.${cfg.homeDir}.name = "home";
                               volumeMounts."/data".name = "data";
+                              volumeMounts."/tmp".name = "tmp";
                             };
                             volumes = {
+                              tmp.emptyDir = { };
                               home.hostPath = {
                                 path = cfg.homeDir;
                                 type = "Directory";
