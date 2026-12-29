@@ -9,6 +9,7 @@ let
   };
   grafana = self.lib.mkNixContainer {
     name = "grafana";
+    runtime.certificates = true;
     package =
       pkgs:
       let
@@ -19,7 +20,6 @@ let
       pkgs.writeShellApplication {
         name = "grafana-server";
         text = ''
-          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
           export GF_PATHS_PLUGINS=${plugins}
           exec ${pkgs.grafana}/bin/grafana server \
             --homepath=${pkgs.grafana}/share/grafana \
@@ -111,6 +111,10 @@ in
         lib.mkIf cfg.enable {
           nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
 
+          workloadControllers = {
+            "${namespace}/grafana".containers = [ grafana.name ];
+            "${namespace}/prometheus".containers = [ prometheus.name ];
+          };
           applications.monitoring = {
             inherit namespace;
             createNamespace = true;
@@ -226,7 +230,6 @@ in
                 template = {
                   metadata.labels = prometheusLabels;
                   spec = lib.mkMerge [
-                    (self.lib.performanceFavoredPodSpec prometheusLabels)
                     prometheus.podSpec
                     {
                       serviceAccountName = "prometheus";
@@ -250,7 +253,8 @@ in
                         args = [
                           "--config.file=/etc/prometheus/prometheus.yml"
                           "--storage.tsdb.path=/prometheus"
-                          "--storage.tsdb.retention.time=30d"
+                          "--storage.tsdb.retention.time=48h"
+                          "--storage.tsdb.retention.size=3GB"
                           "--web.enable-lifecycle"
                         ];
                         ports.http.containerPort = 9090;
@@ -264,7 +268,7 @@ in
                       };
                       volumes = {
                         config.configMap.name = "prometheus";
-                        data.persistentVolumeClaim.claimName = "prometheus-data-longhorn";
+                        data.emptyDir.sizeLimit = "5Gi";
                       };
                     }
                   ];
@@ -336,17 +340,6 @@ in
                       };
                     }
                   ];
-                };
-              };
-
-              persistentVolumeClaims = {
-                prometheus-data-longhorn = {
-                  metadata.name = "prometheus-data-longhorn";
-                  spec = {
-                    accessModes = [ "ReadWriteOnce" ];
-                    storageClassName = "longhorn";
-                    resources.requests.storage = "10Gi";
-                  };
                 };
               };
 

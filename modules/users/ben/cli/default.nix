@@ -11,7 +11,6 @@
           bottom
           comma
           k9s
-          opencode
           tmux
           zoxide
           zsh
@@ -25,6 +24,7 @@
         ++ lib.optionals osConfig.machine.desktop [
           direnv
           nushell
+          opencode
         ];
 
       config.programs.readline = {

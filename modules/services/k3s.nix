@@ -10,13 +10,9 @@
         ...
       }:
       {
+        imports = [ self.modules.nixos.k3s-workloads ];
+
         options.modules.k3s = with lib; {
-          storeViews = mkOption {
-            type = types.attrsOf types.package;
-            default = { };
-            internal = true;
-            description = "Native store views registered by mkNixContainer modules on this node.";
-          };
           users = mkOption {
             type = with types; listOf str;
             default = [ ];
@@ -272,11 +268,11 @@
       {
         imports = with self.modules.nixos; [
           k3s-cert-manager
-          k3s-longhorn
           k3s-opencode
           k3s-pihole
           k3s-searx
           k3s-tailscale-operator
+          k3s-local-storage
         ];
 
         config = {
@@ -320,8 +316,8 @@
       in
       {
         imports = with self.modules.nixos; [
-          k3s-longhorn
           k3s-opencode
+          k3s-local-storage
         ];
 
         ## one-time from agent nodes:

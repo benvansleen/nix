@@ -71,6 +71,8 @@
           fwd-devshell-env
           (try-fwd-env "OPENCODE_CONFIG")
           (try-fwd-env "OPENCODE_CLI_CONFIG_CONTENT")
+          (try-fwd-env "OPENCODE_PASSWORD")
+          (try-fwd-env "OPENCODE_SERVER_PASSWORD")
           (try-readonly "/run/current-system/sw")
         ];
     };

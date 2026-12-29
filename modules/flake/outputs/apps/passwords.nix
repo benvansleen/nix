@@ -3,9 +3,10 @@
     { pkgs, lib, ... }:
 
     let
-      createApp = pkg: {
+      createApp = user: pkg: {
         type = "app";
         program = pkg;
+        meta.description = "Set ${user}'s password in the secrets repo via sops";
       };
 
       eachUser =
@@ -59,7 +60,7 @@
         with lib;
         (pipe { root = set-password-for "root"; } [
           (attrs: attrs // (eachUser set-password-for))
-          (mapAttrs' (user: app: nameValuePair "set-password-for-${user}" (createApp app)))
+          (mapAttrs' (user: app: nameValuePair "set-password-for-${user}" (createApp user app)))
         ]);
     };
 }

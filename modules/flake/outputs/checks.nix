@@ -42,9 +42,11 @@
               diff = false;
               config.default = {
                 extend-ignore-re = [ "--inh-caps=" ];
+                extend-ignore-identifiers-re = [ "^[0-9a-f]{7,}$" ];
                 extend-words = {
                   artic = "artic";
                   facter = "facter";
+                  hax = "hax";
                 };
               };
               exclude = [

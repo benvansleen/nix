@@ -34,7 +34,7 @@
             compression = "auto,zstd";
             encryption.mode = "none"; # TODO: add encryption w/ key managed by sops
 
-            startAt = "hourly";
+            startAt = "daily";
             persistentTimer = true;
             prune.keep = {
               within = "1d";
@@ -46,7 +46,7 @@
           };
         };
 
-        system.activationScripts."create-root-borg-dirs".text = ''
+        system.activationScripts."create-root-borg-dirs".text = /* sh */ ''
           mkdir -p /root/.config/borg
           chmod 700 /root/.config/borg
 

@@ -11,7 +11,7 @@
     projectRootFile = "flake.nix";
     settings.global.excludes = [
       ".tack/*"
-      ".envrc"
+      "**/.envrc"
       "*.el"
       "*.sops*"
       "*.png"

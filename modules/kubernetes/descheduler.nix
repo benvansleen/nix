@@ -67,6 +67,7 @@ in
           namespace = "descheduler";
         in
         lib.mkIf cfg.enable {
+          workloadControllers."${namespace}/stuck-pod-reaper".containers = [ reaper.name ];
           applications.descheduler = {
             inherit namespace;
             createNamespace = true;

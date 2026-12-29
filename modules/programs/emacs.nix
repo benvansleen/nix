@@ -74,7 +74,7 @@
             )
             + (builtins.readFile cfg.init-el);
 
-          emacs-pkg = pkgs.emacs-unstable-pgtk;
+          emacs-pkg = pkgs.emacs-pgtk;
           emacs = pkgs.emacsWithPackagesFromUsePackage {
             package = emacs-pkg;
             # package = pkgs.optimizeForThisHostIfPowerful {

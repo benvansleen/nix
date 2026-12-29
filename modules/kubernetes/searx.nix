@@ -6,6 +6,7 @@ let
   hostname = "searx.vansleen.dev";
   searx = self.lib.mkNixContainer {
     name = "searx";
+    runtime.certificates = true;
     package =
       pkgs:
       let
@@ -17,7 +18,6 @@ let
       pkgs.writeShellApplication {
         name = "searxng-server";
         text = ''
-          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
           exec ${python}/bin/python -m gunicorn --bind 0.0.0.0:8080 \
             --threads 4 --timeout 60 searx.webapp:app
         '';
@@ -130,6 +130,7 @@ in
           lib.mkIf config.modules.searx.enable {
             nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
 
+            workloadControllers."${namespace}/searx".containers = [ searx.name ];
             applications.searx = {
               inherit namespace;
               createNamespace = true;
