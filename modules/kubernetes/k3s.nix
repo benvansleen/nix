@@ -9,6 +9,7 @@
         cert-manager
         descheduler
         gateway
+        local-storage
         longhorn
         monitoring
         nginx
