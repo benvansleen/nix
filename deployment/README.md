@@ -111,6 +111,39 @@ both, then update the reference. Retain archives while any retained plan or
 live pod needs them. For rollback to pre-migration generations, ensure their
 original pause image is still available too.
 
+## Workload runtime
+
+`mkNixContainer` runs `/entrypoint/run` with the pod's arguments. The
+entrypoint derivation pins the launcher and its dependencies, so changing
+the runtime changes the workload revision without rebuilding the base image.
+
+```nix
+runtime = {
+  init = true; # default; false for an application that provides its own init
+  shell = false;
+  certificates = false;
+  timezones = false;
+};
+```
+
+Tini runs as PID 1, forwards signals to its direct child, reaps orphans and
+returns the child's exit status. Application wrappers must `exec` their
+long-running process. For setup that drops privileges, use `init = "after-setup"`
+and finish with `exec setpriv … /entrypoint/init -- program …` as Pi-hole
+and OpenCode do. This keeps Tini and its child under the same UID. During
+setup the wrapper itself is PID 1. Tini does not supervise or restart cron.
+
+The image maps `/var/run` to `/run`. Optional symlinks resolve only when
+the corresponding facility is enabled: `shell` supplies `/bin/sh` and
+`/bin/bash`, `certificates` supplies the CA bundle and `SSL_CERT_FILE`,
+and `timezones` supplies zoneinfo and `TZDIR`. The launcher's internal
+Nix-store Bash interpreter does not require `shell = true`. Applications
+still own account files, writable volumes and any additional FHS setup.
+
+Run `nix build --no-link .#checks.x86_64-linux.deployment-image
+.#checks.x86_64-linux.deployment-runtime` and repeat for `aarch64-linux`.
+The runtime check uses Tini's subreaper mode inside the build sandbox.
+
 ## Operations
 
 The app expects an administrator's active kubectl context. It compares the

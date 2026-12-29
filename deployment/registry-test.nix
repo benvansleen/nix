@@ -29,7 +29,22 @@ let
     name = "laptop";
     entry = "/nix/store/new-entry";
   };
+  registry = import ./registry.nix {
+    inherit lib;
+    self.nixosConfigurations = two // {
+      pi = host "aarch64-linux" { name = "pi"; };
+    };
+  };
+  web =
+    (registry.mkNixContainer {
+      name = "web";
+      package = _: throw "rendering must not build the workload";
+    }).podSpec.containers.web;
 in
+assert registry.image == "localhost/nix-workload:v2";
+assert web.image == registry.image;
+assert web.imagePullPolicy == "Never";
+assert web.command == [ "/entrypoint/run" ];
 assert revision one == revision two;
 assert revision one != revision { laptop = changed; };
 assert revision one != revision (two // { pi = host "aarch64-linux" { name = "pi"; }; });

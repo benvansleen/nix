@@ -9,6 +9,7 @@ let
   };
   grafana = self.lib.mkNixContainer {
     name = "grafana";
+    runtime.certificates = true;
     package =
       pkgs:
       let
@@ -19,7 +20,6 @@ let
       pkgs.writeShellApplication {
         name = "grafana-server";
         text = ''
-          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
           export GF_PATHS_PLUGINS=${plugins}
           exec ${pkgs.grafana}/bin/grafana server \
             --homepath=${pkgs.grafana}/share/grafana \

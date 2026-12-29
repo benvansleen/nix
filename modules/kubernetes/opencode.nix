@@ -11,6 +11,7 @@ let
   # run the unjailed binary directly.
   server = self.lib.mkNixContainer {
     name = "opencode";
+    runtime.init = "after-setup";
     # The entrypoint populates FHS paths before dropping privileges.
     writableRoot = true;
     package =
@@ -19,7 +20,7 @@ let
         # FHS root for the server and everything it spawns (shell tool,
         # opencode-pty, downloaded helpers): upstream binaries expect
         # system loader/lib paths (/lib64/ld-linux-*.so.*) that the
-        # pause image lacks. /nix must stay read-only (hostPath mount),
+        # workload image lacks. /nix must stay read-only (hostPath mount),
         # hence the shadowing ro-bind in extraBwrapArgs.
         fhs = pkgs.buildFHSEnv {
           name = "opencode-fhs";
@@ -40,7 +41,7 @@ let
             "--ro-bind"
             "/nix"
             "/nix"
-            # The pause image has no passwd/group or CA certs (FHS
+            # The workload image has no passwd/group or CA certs (FHS
             # skips its own ssl/ expecting the host's); the entrypoint
             # generates the former under /data/fhs-etc at runtime.
             "--ro-bind"
@@ -72,10 +73,8 @@ let
 
           # Keep the existing ownership contract on migrated volumes.
           chown -R "$uid:$gid" /data
-          mkdir -p /tmp
-          chmod 1777 /tmp/
 
-          # The pause image has no passwd/group; generate them for the
+          # The workload image has no passwd/group; generate them for the
           # FHS binds (see extraBwrapArgs).
           mkdir -p /data/fhs-etc
           printf '%s\n' \
@@ -93,7 +92,7 @@ let
           # Drop to the home owner before FHS (its user namespace maps
           # the creator's uid/gid); caps clear on the uid change.
           exec setpriv --reuid="$uid" --regid="$gid" --clear-groups \
-            ${fhs}/bin/opencode-fhs serve --service --hostname 0.0.0.0 --port 4096
+            /entrypoint/init -- ${fhs}/bin/opencode-fhs serve --service --hostname 0.0.0.0 --port 4096
         '';
       };
   };

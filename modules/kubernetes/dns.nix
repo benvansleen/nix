@@ -6,6 +6,12 @@ let
   dhcp = true;
   pihole = self.lib.mkNixContainer {
     name = "pihole";
+    runtime = {
+      init = "after-setup";
+      shell = true;
+      certificates = true;
+      timezones = true;
+    };
     # The wrapper creates passwd, cron and FHS paths before dropping privileges.
     writableRoot = true;
     package =
@@ -26,20 +32,13 @@ let
           util-linux
         ];
         text = /* sh */ ''
-          export TZDIR=${pkgs.tzdata}/share/zoneinfo
-          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
           export FTLCONF_webserver_paths_webroot=${webroot}
           export FTLCONF_webserver_paths_webhome=/admin/
           # Match the persisted database and lease ownership from the Pi-hole image.
-          mkdir -p /bin /var/log/pihole /run/pihole /tmp /var/www /etc/crontabs /etc/ssl/certs
-          ln -sf "$SSL_CERT_FILE" /etc/ssl/certs/ca-certificates.crt
-          ln -sf ${pkgs.bash}/bin/bash /bin/sh
-          ln -sf ${pkgs.bash}/bin/bash /bin/bash
+          mkdir -p /var/log/pihole /run/pihole /var/www /etc/crontabs
           ln -sfT ${webroot} /var/www/html
-          ln -sfT /run /var/run
           printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'pihole:x:1000:1000:Pi-hole:/etc/pihole:/bin/sh' > /etc/passwd
           printf '%s\n' 'root:x:0:' 'pihole:x:1000:' > /etc/group
-          chmod 1777 /tmp
           chown 1000:1000 /var/log/pihole /run/pihole /run
           if [ ! -s /etc/pihole/gravity.db ]; then
             chown 1000:1000 /etc/pihole
@@ -58,12 +57,13 @@ let
           caps="+net_bind_service,+net_raw${pkgs.lib.optionalString dhcp ",+net_admin"}"
           exec setpriv --reuid=1000 --regid=1000 --clear-groups \
             --inh-caps="$caps" --ambient-caps="$caps" \
-            pihole-FTL no-daemon
+            /entrypoint/init -- pihole-FTL no-daemon
         '';
       };
   };
   unbound = self.lib.mkNixContainer {
     name = "unbound";
+    runtime.certificates = true;
     package =
       pkgs:
       pkgs.writeShellApplication {
@@ -73,7 +73,6 @@ let
           pkgs.unbound
         ];
         text = /* sh */ ''
-          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
           if [ ! -s /var/lib/unbound/root.key ]; then
             install -m 0644 ${pkgs.dns-root-data}/root.key /var/lib/unbound/root.key
           fi
@@ -225,7 +224,7 @@ in
               harden-large-queries: yes
               harden-referral-path: yes
               harden-algo-downgrade: yes
-              tls-cert-bundle: ${self.nixosConfigurations.pi.pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+              tls-cert-bundle: /entrypoint/ca-bundle.crt
 
               # useful when debugging
               verbosity: 1
