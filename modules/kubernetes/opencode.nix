@@ -10,6 +10,9 @@ let
   server = self.lib.mkNixContainer {
     name = "opencode";
     runtime.account = user;
+    # buildFHSEnv links /etc/ssl/certs from the outer v2 filesystem.
+    # Supply its CA bundle through /entrypoint; binding over the link fails.
+    runtime.certificates = true;
     package =
       pkgs:
       # FHS root for the server and everything it spawns (shell tool,
@@ -43,9 +46,6 @@ let
           "--ro-bind"
           "/entrypoint/etc/group"
           "/etc/group"
-          "--ro-bind"
-          "${pkgs.cacert}/etc/ssl/certs"
-          "/etc/ssl/certs"
         ];
       };
     executable = "opencode-fhs";
