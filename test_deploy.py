@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -11,8 +12,9 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from deploy import main, parse
-from deployment import helper
+from deploy import main
+from deploy import parse as parse_cli
+from deployment import helper, nix
 from deployment.codec import decode, encode
 from deployment.domain import (
     Applying,
@@ -35,6 +37,10 @@ from deployment.nodes import (
 from deployment.orchestration import execute
 from deployment.rollout import candidate_pods, complete, daemon_candidates, verify
 from deployment.transitions import Activate, Reconcile, Status, checks, decide
+
+
+def parse(argv):
+    return parse_cli(argv)[0]
 
 
 class Memory:
@@ -108,33 +114,64 @@ class Tests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 parse(argv)
 
+    def test_rom_selection(self):
+        with patch("sys.stderr.isatty", return_value=True):
+            for cmd in ["switch", "test", "resume", "diff", "rollback"]:
+                self.assertTrue(parse_cli([cmd])[1])
+                self.assertFalse(parse_cli([cmd, "--no-rom"])[1])
+                self.assertFalse(parse_cli(["--no-rom", cmd])[1])
+        with patch("sys.stderr.isatty", return_value=False):
+            self.assertFalse(parse_cli(["switch"])[1])
+
+    def test_rom_progress_preserves_build_output_and_status(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, PATH=directory),
+        ):
+            root = Path(directory)
+            for name, script in {
+                "nix": """
+import sys
+assert sys.argv[1:] == ["--log-format", "internal-json", "build", "--no-link",
+                        "--print-out-paths", "--no-update-lock-file", ".#probe"]
+print("progress", file=sys.stderr)
+print("/nix/store/result")
+""",
+                "rom": """
+import pathlib, sys
+pathlib.Path(__file__).with_name("received").write_text(sys.stdin.read())
+""",
+            }.items():
+                path = root / name
+                path.write_text(f"#!{sys.executable}\n" + script)
+                path.chmod(0o755)
+            self.assertEqual(nix.build(".#probe", True), "/nix/store/result")
+            self.assertEqual((root / "received").read_text(), "progress\n")
+            (root / "nix").write_text(f"#!{sys.executable}\nraise SystemExit(17)\n")
+            with self.assertRaises(subprocess.CalledProcessError) as exc:
+                nix.build(".#probe", True)
+            self.assertEqual(exc.exception.returncode, 17)
+
     def test_diff_before_helper_installation(self):
         with (
-            patch("sys.argv", ["deploy", "diff"]),
+            patch("sys.argv", ["deploy", "diff", "--no-rom"]),
             patch("deploy.Production") as production,
-            patch("deploy.run") as run,
+            patch("deploy.run", return_value="my context"),
+            patch("deploy.build") as build_preview,
             patch("deploy.sp.run") as preview,
         ):
             for rc, expected in [(0, 0), (1, 1), (2, 2), (-9, 2)]:
-                run.side_effect = ["my context", "/nix/store/preview"]
+                build_preview.return_value = "/nix/store/preview"
                 preview.return_value.returncode = rc
                 with self.assertRaises(SystemExit) as exit_code:
                     main()
                 self.assertEqual(exit_code.exception.code, expected)
-                run.assert_called_with(
-                    "nix",
-                    "build",
-                    "--no-link",
-                    "--print-out-paths",
-                    "--no-update-lock-file",
-                    ".#k3s-diff",
-                    timeout=3600,
-                )
+                build_preview.assert_called_with(".#k3s-diff", False)
                 preview.assert_called_with(
                     ["/nix/store/preview", "my context"], check=False
                 )
             preview.reset_mock()
-            run.side_effect = ["my context", subprocess.CalledProcessError(1, "nix")]
+            build_preview.side_effect = subprocess.CalledProcessError(1, "nix")
             with self.assertRaises(SystemExit) as failed:
                 main()
             self.assertEqual(failed.exception.code, 2)
@@ -225,7 +262,7 @@ class Tests(unittest.TestCase):
             (),
             server="pi",
         )
-        b = Mock(server="pi", hostname="desktop")
+        b = Mock(server="pi", hostname="desktop", rom=False)
         b.k.return_value = json.dumps({"metadata": {"labels": {}}})
         desired = desired_node(State(None), "pi", "pi", plan)
         fail = subprocess.CalledProcessError(1, "reconcile")
@@ -240,7 +277,9 @@ class Tests(unittest.TestCase):
         ):
             Production.sync(b, "pi", desired, plan)
         b.guarded.assert_called_once_with(
-            ["nix", "copy", "--to", "ssh://ben@pi", "apply", "bundle"], timeout=1800
+            ["nix", "copy", "--to", "ssh://ben@pi", "apply", "bundle"],
+            timeout=1800,
+            stderr=None,
         )
         self.assertEqual(b.k.call_count, 1)
         b.inspect.side_effect = None
@@ -534,7 +573,7 @@ class Tests(unittest.TestCase):
         self.lab.apply = apply
         previous = signal.getsignal(signal.SIGINT)
         with (
-            patch("deploy.dispatch", lambda args: self.go("switch")),
+            patch("deploy.dispatch", lambda args, rom: self.go("switch")),
             patch("sys.argv", ["deploy", "switch"]),
             self.assertRaises(SystemExit) as exc,
         ):

@@ -9,6 +9,11 @@ Back up application data and the k3s datastore before rollout. A rollback
 restores the recorded manifests and binaries, including charts and CRDs;
 it cannot reverse volume writes, schema migrations or cluster resets.
 
+When stderr is a terminal, the deployer displays Nix build and closure copy
+progress with the bundled ROM monitor. Use `nix run .#deploy -- switch --no-rom`
+for ordinary Nix output. Redirecting stderr also disables ROM. The outer
+`nix run` builds the deployer itself before the monitor starts.
+
 ## Review without deploying
 
 ```sh

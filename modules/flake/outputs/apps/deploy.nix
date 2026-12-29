@@ -72,6 +72,7 @@ in
                 pkgs.openssh
                 pkgs.kubectl
                 pkgs.nix
+                pkgs.rom
               ]
             }:$PATH
             export K3S_DEPLOY_SERVER=${lib.escapeShellArg server}
