@@ -343,18 +343,6 @@ in
                 };
               };
 
-              # Keep the previous claim bound through the migration window.
-              persistentVolumeClaims = {
-                prometheus-data-longhorn = {
-                  metadata.name = "prometheus-data-longhorn";
-                  spec = {
-                    accessModes = [ "ReadWriteOnce" ];
-                    storageClassName = "longhorn";
-                    resources.requests.storage = "10Gi";
-                  };
-                };
-              };
-
               services.prometheus.spec = {
                 selector = prometheusLabels;
                 ports.http = {
