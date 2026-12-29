@@ -60,6 +60,17 @@ apply. It skips the app-of-apps and refuses arbitrary post-process hooks.
 Interactive previews use Difftastic for side-by-side YAML highlighting.
 Set `NO_COLOR=1` or redirect stdout for kubectl's plain unified diff.
 An explicit `KUBECTL_EXTERNAL_DIFF` takes precedence in all modes.
+
+Preview and apply print resource counts, elapsed seconds per manifest class
+and the total to stderr. These timings include rendering, API calls, pruning
+and any diff display, excluding Nix builds, staging and rollout verification.
+Only these manifest passes use a private kubectl build with client-go defaults
+of 25 requests/s and a burst of 40 per rate limiter. The first build on
+each architecture can be expensive. Prune coverage and class ordering are
+unchanged. If the API server shows pressure, compare against `43ea43a`
+(same instrumentation with stock kubectl) using `deploy.diff`. Historical
+rollbacks still use their originally pinned apply programs.
+
 Exit codes: **0** unchanged, **1** differences, **2** preview error.
 Treat diff output as sensitive. Dry runs need appropriate API permissions.
 New namespaces or CRDs are never persisted, so dependent resources can

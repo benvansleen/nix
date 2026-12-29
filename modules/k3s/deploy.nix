@@ -10,12 +10,23 @@ let
   inherit (k3sRegistry) server hosts;
   system = hosts.${server}.pkgs.stdenv.hostPlatform.system;
   serverPkgs = hosts.${server}.pkgs;
+  # Only the bulk manifest passes need more headroom. kubectl exposes
+  # discovery limits but no flags for the REST clients used by pruning.
+  manifestClient =
+    pkgs:
+    pkgs.kubectl.overrideAttrs (old: {
+      postPatch = (old.postPatch or "") + ''
+        substituteInPlace staging/src/k8s.io/client-go/rest/config.go \
+          --replace-fail 'DefaultQPS   float32 = 5.0' 'DefaultQPS   float32 = 25.0' \
+          --replace-fail 'DefaultBurst int     = 10' 'DefaultBurst int     = 40'
+      '';
+    });
   rendered = self.legacyPackages.${system}.nixidyEnvs.${system}.k3s;
   applyScript = import ./_manifests.nix {
     inherit inputs lib;
     pkgs = serverPkgs;
     env = rendered;
-    inherit (serverPkgs) kubectl;
+    kubectl = manifestClient serverPkgs;
   };
   env = rendered // {
     declarativePackage = serverPkgs.runCommand "k3s-declarative" { } ''
@@ -101,6 +112,7 @@ in
         });
 
         k3s-diff = import ./_diff.nix {
+          kubectl = manifestClient pkgs;
           inherit
             inputs
             pkgs
