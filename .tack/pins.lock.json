@@ -312,9 +312,9 @@
     "type": "github",
     "owner": "benvansleen",
     "repo": "nvim",
-    "rev": "c9f3f7d92cb06c191591f7ef93b181b517e34399",
-    "narHash": "sha256-wUp/52MTNLihoR2B+f419J62AjoOjbOm89v02DZzZJI=",
-    "lastModified": 1798404775,
+    "rev": "21d416f3e8c1cb9d6d02cc8bb0042515cbc51c09",
+    "narHash": "sha256-i2SggT0rmtprKeycqft/iwqVsazF6QBefm8gIJwiIBs=",
+    "lastModified": 1798587549,
     "public": true
   },
   "opencode": {
