@@ -77,6 +77,40 @@ preview; it doesn't stage binaries, change labels or verify rollout health.
    history. Only then switch the final OS generations. Restore the transitional
    OS before any return to legacy manifests.
 
+## Provisioning the workload image
+
+For clusters already using revision entrypoints, switch the **image
+provisioning** NixOS commit on every node before activating the workload
+image change. The provisioning commit leaves existing manifests alone.
+`services.k3s.images` supplies a native `localhost/nix-workload:v2` archive
+to each k3s agent, including the server. The tag is shared across architectures.
+The image contains only directories and symlinks and defaults to UID/GID 65535 unless
+overridden by the pod. K3s still manages its own pod sandbox.
+
+Check each node locally after activation:
+
+```sh
+sudo k3s crictl inspecti localhost/nix-workload:v2
+```
+
+If missing, check `/var/lib/rancher/k3s/agent/images/nixos/` and
+`journalctl -u k3s -b` for import errors. Verify the image after a controlled
+k3s restart if the running agent has not picked up the archive. Do not proceed
+until all nodes have it, including nodes that might rejoin later.
+
+From the activation commit, review `nix run .#deploy -- diff`, then run
+`nix run .#deploy -- switch` outside OpenCode. Expect a rollout of every
+Nix-native controller, including Pi-hole (Recreate). The helper checks each
+participant's local CRI image inventory before apply. `Never` forbids a
+registry fallback. `status` alone does not check the candidate image.
+
+Keep published tags immutable. The previous directory-only `v1` is still
+provisioned for rollback. For a future version add a new definition in `image.nix`,
+keep the old definition in the `images` list alongside the new one, provision
+both, then update the reference. Retain archives while any retained plan or
+live pod needs them. For rollback to pre-migration generations, ensure their
+original pause image is still available too.
+
 ## Operations
 
 The app expects an administrator's active kubectl context. It compares the

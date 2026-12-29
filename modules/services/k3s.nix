@@ -88,6 +88,7 @@
           in
           {
             services.k3s = {
+              images = (import ../../deployment/image.nix).images pkgs;
               tokenFile = config.sops.secrets.k3s_token.path;
               extraFlags =
                 lib.optionals cfg.useTailscale [

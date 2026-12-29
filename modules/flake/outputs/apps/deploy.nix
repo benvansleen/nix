@@ -45,6 +45,7 @@ in
         assert import ../../../../deployment/registry-test.nix { inherit lib; };
         pkgs.runCommand "deployment-registry" { } "touch $out";
       checks.deployment-diff = import ../../../../deployment/diff-test.nix { inherit inputs lib pkgs; };
+      checks.deployment-image = import ../../../../deployment/image-test.nix { inherit pkgs; };
       packages.k3s-diff = import ../../../../deployment/diff.nix {
         inherit
           inputs
