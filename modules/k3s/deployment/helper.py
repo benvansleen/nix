@@ -1,5 +1,6 @@
 """Root-only local endpoint. No caller-supplied filesystem destinations or commands."""
 
+import fcntl
 import json
 import os
 import re
@@ -178,23 +179,11 @@ def request(req: dict[str, Any], server: bool) -> Desired:
     return desired
 
 
-def main() -> None:
-    os.umask(0o022)
-    if (
-        os.geteuid() != 0
-        or not DATA.is_dir()
-        or DATA.is_symlink()
-        or DATA.stat().st_uid != 0
-        or DATA.stat().st_mode & 0o022
-    ):
-        raise RuntimeError(
-            "need root and root-owned /var/lib/k3s-nix; switch node prerequisites"
-        )
-    server = sys.argv[1] == "server"
-    req = json.load(sys.stdin)
+def handle(req: dict[str, Any], server: bool) -> str:
+    """The complete socket API. Never execute a supplied store program here."""
     action = req["action"]
     if action == "inspect" and server and req.get("identity"):
-        sp.run(
+        return sp.check_output(
             [
                 "kubectl",
                 "get",
@@ -203,19 +192,22 @@ def main() -> None:
                 "-o",
                 "jsonpath={.metadata.uid}",
             ],
-            check=True,
+            text=True,
         )
-    elif action == "inspect" or action == "reconcile":
-        desired = request(req, server)
-        if action == "reconcile":
-            print(json.dumps(reconcile(desired, req.get("required"))))
-            return
-        if not req.get("image"):
-            print(json.dumps(inspect(desired)))
-            return
+    if action not in ("inspect", "reconcile"):
+        raise ValueError("unsupported operation on this node")
+    desired = request(req, server)
+    if action == "reconcile":
+        # Serialize socket instances and the transitional sudo transport.
+        fd = os.open(DATA, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            return json.dumps(reconcile(desired, req.get("required")))
+        finally:
+            os.close(fd)
+    if req.get("image"):
         sp.run(["systemctl", "is-active", "--quiet", "k3s.service"], check=True)
         image = checked(r"[a-z0-9][a-zA-Z0-9./:_-]+", req["image"])
-        # Avoid crictl's noisy fallback search on nodes without a config.
         config = Path("/etc/crictl.yaml")
         sp.run(
             [
@@ -230,8 +222,38 @@ def main() -> None:
             stdout=sp.DEVNULL,
             check=True,
         )
-        print(json.dumps(inspect(desired)))
-    elif action == "apply" and server:
+    return json.dumps(inspect(desired))
+
+
+def serve(server: bool) -> None:
+    # One EOF-delimited request per systemd instance. A truncated reply
+    # must never be mistaken for a successful empty reconciliation.
+    raw = sys.stdin.buffer.read(4_194_305)
+    if len(raw) > 4_194_304:
+        raise ValueError("request exceeds 4 MiB")
+    print(json.dumps(handle(json.loads(raw), server)))
+
+
+def main() -> None:
+    os.umask(0o022)
+    if (
+        os.geteuid() != 0
+        or not DATA.is_dir()
+        or DATA.is_symlink()
+        or DATA.stat().st_uid != 0
+        or DATA.stat().st_mode & 0o022
+    ):
+        raise RuntimeError(
+            "need root and root-owned /var/lib/k3s-nix; switch node prerequisites"
+        )
+    server = sys.argv[1] == "server"
+    if sys.argv[2:] == ["socket"]:
+        serve(server)
+        return
+    if len(sys.argv) != 2:
+        raise ValueError("invalid transport")
+    req = json.load(sys.stdin)
+    if req["action"] == "apply" and server:
         path = checked(STORE, req["apply"])
         if os.readlink(
             ROOT / "apply" / checked(ID, req["id"])
@@ -239,7 +261,7 @@ def main() -> None:
             raise ValueError("apply package is not pinned for this deployment")
         os.execv(path, [path])
     else:
-        raise ValueError("unsupported operation on this node")
+        print(handle(req, server))
 
 
 if __name__ == "__main__":

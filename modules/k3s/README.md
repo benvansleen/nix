@@ -30,7 +30,7 @@ From the repository root:
 nix develop .#deployment -c bash -ec '
   cd modules/k3s
   ty check
-  python3 -B -m unittest tests.test_deploy
+  python3 -B -m unittest discover -s tests
 '
 nix eval --json .#k3sDeployment.spec
 nix build --no-link .#k3s-plan
@@ -227,6 +227,40 @@ still own writable volumes and any additional FHS setup.
 Run `nix build --no-link .#checks.x86_64-linux.deployment-image
 .#checks.x86_64-linux.deployment-runtime` and repeat for `aarch64-linux`.
 The runtime check uses Tini's subreaper mode inside the build sandbox.
+
+## Stage 1: provision the node socket
+
+Persistently activate the same NixOS revision on every server and agent.
+This adds `k3s-nix.socket`, the per-connection `k3s-nix@.service` and
+`k3s-nix-client`. The deployer still uses the sudo helper, including for
+apply. Keep that helper and its rule until the transport migration.
+No manifest switch is required for this step.
+
+Use a **fresh login** as `ben` on each host (also refresh SSH multiplexed
+connections). Check membership and run the following read-only smoke test
+in Bash. The empty inspection may report existing valid revisions.
+
+```bash
+id -nG
+systemctl is-active k3s-nix.socket
+stat -c '%U:%G %a' /run/k3s-nix.sock /nix/var/nix/gcroots/k3s /var/lib/k3s-nix/workloads
+printf '%s' '{"action":"inspect","image":"localhost/nix-workload:v3","desired":{"deployments":{},"mounted":[],"cleanup":false}}' | k3s-nix-client
+```
+
+Expect group `k3s-deploy`, `root:k3s-deploy 660` on the socket and
+`root:root 755` on both directories. On the server also verify the
+cluster UID against your existing context:
+
+```bash
+printf '%s' '{"action":"inspect","identity":true}' | k3s-nix-client
+kubectl get namespace kube-system -o jsonpath='{.metadata.uid}{"\n"}'
+```
+
+Check `journalctl -b -u 'k3s-nix@*'` if a request fails. Socket membership
+grants administrative control of workload pins and pruning. Only trusted
+deployers should be members. Do not manually reconcile live state. The
+socket rejects `apply` even on the server. Revert to the previous host
+generation if needed; preserve all root-owned state.
 
 ## Operations
 

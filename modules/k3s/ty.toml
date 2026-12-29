@@ -2,7 +2,7 @@
 python-version = "3.13"
 
 [src]
-include = ["deployment", "deploy.py", "tests/invalid_transitions.py"]
+include = ["deployment", "deploy.py", "client.py", "tests/invalid_transitions.py"]
 
 [rules]
 all = "error"

@@ -7,6 +7,14 @@ _: {
       ...
     }:
     let
+      enabled = config.services.k3s.enable;
+      roots = "/nix/var/nix/gcroots/k3s";
+      workloads = "/var/lib/k3s-nix/workloads";
+      client = pkgs.writeShellScriptBin "k3s-nix-client" ''
+        set -eu
+        test "$#" -eq 0
+        exec ${pkgs.python3}/bin/python3 -I ${./client.py}
+      '';
       helper = pkgs.writeShellScriptBin "k3s-nix" ''
         set -eu
         test "$#" -eq 0
@@ -45,8 +53,66 @@ _: {
       config = {
         services.k3s.images = (import ./_image.nix).images pkgs;
         persist.directories = [ "/var/lib/k3s-nix" ];
-        systemd.tmpfiles.rules = [ "d /var/lib/k3s-nix 0755 root root -" ];
-        environment.systemPackages = [ helper ];
+        environment.systemPackages = [ helper ] ++ lib.optional enabled client;
+        users.groups.k3s-deploy = lib.mkIf enabled { members = [ "ben" ]; };
+        systemd = {
+          tmpfiles.rules = [
+            "d /var/lib/k3s-nix 0755 root root -"
+          ]
+          ++ lib.optionals enabled [
+            "d ${roots} 0755 root root -"
+            "d ${workloads} 0755 root root -"
+          ];
+          sockets.k3s-nix = lib.mkIf enabled {
+            wantedBy = [ "sockets.target" ];
+            socketConfig = {
+              ListenStream = "/run/k3s-nix.sock";
+              SocketUser = "root";
+              SocketGroup = "k3s-deploy";
+              SocketMode = "0660";
+              Accept = true;
+              MaxConnections = 8;
+              RemoveOnStop = true;
+            };
+          };
+          services."k3s-nix@" = lib.mkIf enabled {
+            description = "Inspect or reconcile k3s node state";
+            path = [
+              config.nix.package
+              pkgs.kubectl
+              pkgs.cri-tools
+              pkgs.systemd
+            ];
+            environment = {
+              HOME = "/tmp";
+              KUBECONFIG = "/etc/rancher/k3s/k3s.yaml";
+              NIX_REMOTE = "daemon";
+            };
+            serviceConfig = {
+              ExecStart = "${pkgs.python3}/bin/python3 -I ${./deployment/helper.py} ${config.services.k3s.role} socket";
+              StandardInput = "socket";
+              StandardOutput = "socket";
+              StandardError = "journal";
+              RuntimeMaxSec = 120;
+              User = "root";
+              NoNewPrivileges = true;
+              ProtectSystem = "strict";
+              ProtectHome = true;
+              PrivateTmp = true;
+              PrivateDevices = true;
+              ProtectKernelTunables = true;
+              ProtectKernelModules = true;
+              ProtectControlGroups = true;
+              RestrictSUIDSGID = true;
+              ReadWritePaths = [
+                roots
+                workloads
+              ];
+            };
+          };
+
+        };
+        # Keep the current deploy client operational during socket provisioning.
         security.sudo.extraRules = lib.mkIf config.services.k3s.enable [
           {
             users = [ "ben" ];
