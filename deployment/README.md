@@ -1,5 +1,8 @@
 # Deploying the k3s environment
 
+> **Storage migration:** Follow [the staged local storage runbook](local-storage.md)
+> before deploying this branch to a cluster running Longhorn.
+
 Run from the repository root. **Do not switch nodes straight to the branch
 tip during migration.** The final NixOS module removes the old store views.
 Back up application data and the k3s datastore before rollout. A rollback
