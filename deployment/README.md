@@ -79,8 +79,8 @@ preview; it doesn't stage binaries, change labels or verify rollout health.
 
 ## Provisioning the workload image
 
-On `production/k3s-nonroot`, complete the storage runbook through `2294757`
-first. Use `c7658f0` for image provisioning and the non-root branch tip for
+On `production/k3s-managed-claims`, complete the storage runbook through `58ede83`
+first. Use `a0d699a` for image provisioning and the managed-claims branch tip for
 workload activation. Skip intermediate launcher commits. Keep a verified
 post-Longhorn, pre-runtime deployment generation available for rollback.
 
