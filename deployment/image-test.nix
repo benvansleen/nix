@@ -29,13 +29,16 @@ pkgs.runCommand "check-workload-image" { } ''
                   dirs[path] = item.mode
           assert links == {
               "var/run": "/run",
-              "bin/bash": "/entrypoint/bin/bash",
-              "bin/sh": "/entrypoint/bin/bash",
+              "etc/passwd": "/entrypoint/etc/passwd",
+              "etc/group": "/entrypoint/etc/group",
+              "usr/bin": "/entrypoint/bin",
+              **{d: "/usr/"+d for d in ("bin", "sbin", "lib", "lib64")},
+              **{"usr/"+d: "/entrypoint/fhs/usr/"+d for d in ("sbin", "lib", "lib64", "libexec")},
               "etc/ssl/certs/ca-certificates.crt": "/entrypoint/ca-bundle.crt",
               "usr/share/zoneinfo": "/entrypoint/zoneinfo",
           }, links
           assert dirs["tmp"] == 0o1777
-          for path in "bin dev etc entrypoint nix/store proc run sys var".split():
+          for path in "usr dev etc entrypoint nix/store proc run sys var".split():
               assert dirs[path] == 0o755, path
   PY
   touch "$out"

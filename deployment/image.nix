@@ -24,7 +24,25 @@ let
       ln -s /entrypoint/zoneinfo usr/share/zoneinfo
     '';
   };
-  current = v2;
+  current = v1 // {
+    tag = "v3";
+    extraCommands = v1.extraCommands + ''
+      rmdir bin
+      mkdir -p etc/ssl/certs usr/share
+      ln -s /run var/run
+      ln -s /entrypoint/etc/passwd etc/passwd
+      ln -s /entrypoint/etc/group etc/group
+      ln -s /entrypoint/ca-bundle.crt etc/ssl/certs/ca-certificates.crt
+      ln -s /entrypoint/zoneinfo usr/share/zoneinfo
+      ln -s /entrypoint/bin usr/bin
+      for dir in sbin lib lib64 libexec; do
+        ln -s /entrypoint/fhs/usr/$dir usr/$dir
+      done
+      for dir in bin sbin lib lib64; do
+        ln -s /usr/$dir $dir
+      done
+    '';
+  };
 in
 {
   reference = "${current.name}:${current.tag}";
@@ -32,6 +50,7 @@ in
     pkgs:
     map pkgs.dockerTools.buildImage [
       current
+      v2
       v1
     ];
 }
