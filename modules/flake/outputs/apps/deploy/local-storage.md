@@ -10,7 +10,7 @@ Keep the runtime/image work separate. Read this runbook from the branch tip
 throughout: intermediate commits may lack it or contain obsolete instructions.
 
 ```sh
-git show production/k3s-rom-reactivation:deployment/local-storage.md
+git show HEAD:modules/flake/outputs/apps/deploy/local-storage.md
 git worktree add --detach ~/k3s-rollout 90d37ef
 cd ~/k3s-rollout
 ```
@@ -189,9 +189,55 @@ restoring Longhorn first. Use a forward fix based on the final stage.
 
 ## 7. Image provisioning and non-root activation
 
-Use `964bfc0` for NixOS activation on every node, combining host cleanup
+Use `01e703d` for NixOS activation on every node, combining host cleanup
 and image provisioning. Check the service and standalone `crictl` image
 inventory as described in [README.md](README.md) locally on all three.
-Then run `git switch --detach production/k3s-rom-reactivation`. Follow the architecture
+Then run `git switch --detach aeb4643`. Follow the architecture
 checks, group permission checks and workload rollout in [README.md](README.md).
 Skip the intermediate launcher commits. Expect another DNS interruption.
+
+## 8. Native storage images
+
+Start here if v3 is already running and Longhorn is retired. Return to the
+clean candidate revision in your rollout checkout. Record the stable generation
+and keep the previous NixOS generations and image archives for rollback.
+Both the controller and BusyBox helper use `Never`. Their tags hash the
+image derivations for both architectures, so a change on either architecture
+can require reprovisioning **every** node.
+
+1. Run `nix eval --json .#k3sStorageImages` and save the `provisioner` and
+   `helper` references. Persistently switch each node's NixOS configuration
+   to this same revision using your normal host rollout. Leave manifests
+   alone until all three nodes have imported both native images.
+2. On each node, from the same checkout, run the following in Bash.
+   Stop on a failed check. Import is asynchronous; see the [image
+   troubleshooting steps](README.md#provisioning-the-workload-image).
+
+```bash
+set -e
+systemctl status k3s-images.service --no-pager
+cri="$(nix build --no-link --print-out-paths nixpkgs#cri-tools)/bin/crictl"
+for key in provisioner helper; do
+  ref="$(nix eval --raw ".#k3sStorageImages.$key")"
+  sudo "$cri" --config /dev/null \
+    --runtime-endpoint unix:///run/k3s/containerd/containerd.sock inspecti "$ref" >/dev/null
+  echo "Found $ref"
+done
+```
+
+3. Outside OpenCode, check `nix run .#deploy.status`, review
+   `nix run .#deploy.diff` (exit 1 means changes, 2 means failure), then
+   run `nix run .#deploy.switch`. Check `nix run .#deploy.status` and
+   `kubectl -n local-path-storage rollout status deploy/local-path-provisioner`.
+   Confirm the Deployment and `local-path-config` helper template reference
+   the expected tags. The deployer's workload checks do not cover these images.
+4. Repeat the disposable PVC test in step 1 using the **new helper reference**
+   as the consumer image with `imagePullPolicy: Never` and `/bin/sh`.
+   Use a node selector for each target hostname in turn, with a fresh claim
+   per node. Existing bound claims never exercise provisioning. Verify all
+   application claims remain Bound and account for the Released test PVs.
+
+If provisioning fails, stop creating claims, inspect pod events and controller
+logs, and restore the previous image references before rolling back to the
+recorded generation. The original registry images may require network access.
+Do not delete application claims or roll back across Longhorn removal.

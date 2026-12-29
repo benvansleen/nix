@@ -2,6 +2,8 @@
 
 > **Storage migration:** Follow [the staged local storage runbook](local-storage.md)
 > before deploying this branch to a cluster running Longhorn.
+> Already on v3? [Provision the two storage images](local-storage.md#8-native-storage-images)
+> before applying the new manifests.
 
 Run from the repository root. **Do not switch nodes straight to the branch
 tip during migration.** The final NixOS module removes the old store views.
@@ -16,9 +18,14 @@ for ordinary Nix output. Redirecting stderr also disables ROM. The outer
 
 ## Review without deploying
 
+From the repository root:
+
 ```sh
-nix develop .#deployment -c ty check
-nix develop .#deployment -c python3 -B -m unittest test_deploy
+nix develop .#deployment -c bash -ec '
+  cd modules/flake/outputs/apps/deploy
+  ty check
+  python3 -B -m unittest tests.test_deploy
+'
 nix eval --json .#k3sDeployment.spec
 nix build --no-link .#k3s-plan
 ```
@@ -84,9 +91,10 @@ preview; it doesn't stage binaries, change labels or verify rollout health.
 
 ## Provisioning the workload image
 
-On `production/k3s-fhs`, complete the storage runbook through `58ede83`
-first. Use `01e703d` for image provisioning and the branch tip for
-workload activation. Skip intermediate launcher commits. Keep a verified
+Complete the storage runbook through `58ede83` first. Use `01e703d` for
+v3 image provisioning and `aeb4643` for initial workload activation.
+Then follow [the storage image rollout](local-storage.md#8-native-storage-images).
+Skip intermediate launcher commits. Keep a verified
 post-Longhorn, pre-runtime deployment generation available for rollback.
 
 For clusters already using revision entrypoints, switch the **image
@@ -122,7 +130,7 @@ participant's local CRI image inventory before apply. `Never` forbids a
 registry fallback. `status` alone does not check the candidate image.
 
 Keep published tags immutable. Both `v1` and `v2` are still
-provisioned for rollback. For a future version add a new definition in `image.nix`,
+provisioned for rollback. For a future version add a new definition in `_image.nix`,
 keep the old definition in the `images` list alongside the new one, provision
 both, then update the reference. Retain archives while any retained plan or
 live pod needs them. For rollback to pre-migration generations, ensure their
@@ -239,7 +247,7 @@ Workloads can read the whole host store. Keep secrets outside it.
 | `abort-pending` | Reapply and verify current before clearing pending. Requires a current deployment. |
 
 All apply modes can prune resources. Change `generationsToKeep` (default
-10) in `modules/flake/outputs/apps/deploy.nix`. Register controllers under
+10) in `modules/flake/outputs/apps/deploy/main.nix`. Register controllers under
 `workloadControllers."namespace/controller"` in their Kubernetes module.
 Use the `name` attributes of the same `mkNixContainer` values that supply
 the pod specs; set `daemon = true` for DaemonSets. The plan checks the
