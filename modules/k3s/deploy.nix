@@ -1,24 +1,24 @@
 {
   self,
   inputs,
+  k3sRegistry,
   lib,
   ...
 }:
 
 let
-  registry = import ./_registry.nix { inherit self lib; };
-  inherit (registry) server hosts;
+  inherit (k3sRegistry) server hosts;
   system = hosts.${server}.pkgs.stdenv.hostPlatform.system;
   env = self.legacyPackages.${system}.nixidyEnvs.${system}.k3s;
   deployment = import ./_plan.nix {
-    inherit registry env lib;
+    registry = k3sRegistry;
+    inherit env lib;
     pkgs = hosts.${server}.pkgs;
   };
   generationsToKeep = 10;
 in
 {
   flake = {
-    inherit (registry) runtimeClosure;
     k3sDeployment = {
       inherit (deployment) spec;
       inherit (env) environmentPackage declarativePackage;
@@ -69,14 +69,7 @@ in
         ];
       };
 
-      checks = {
-        deployment-registry =
-          assert import ./tests/_registry-test.nix { inherit lib; };
-          pkgs.runCommand "deployment-registry" { } "touch $out";
-        deployment-diff = import ./tests/_diff-test.nix { inherit inputs lib pkgs; };
-        deployment-image = import ./tests/_image-test.nix { inherit pkgs; };
-        deployment-runtime = import ./tests/_runtime-test.nix { inherit pkgs; };
-      };
+      checks.deployment-diff = import ./tests/_diff-test.nix { inherit inputs lib pkgs; };
 
       packages = {
         deploy = (mkDeploy null).overrideAttrs (old: {

@@ -1,4 +1,9 @@
-{ self, lib, ... }:
+{
+  self,
+  lib,
+  k3sRegistry,
+  ...
+}:
 
 {
   flake.modules.kubernetes.k3s =
@@ -131,9 +136,7 @@
           hash = "sha256-gZ4vp7BgHaej34AYy70wVYA5Ha/P5/3sn2BR0Kv6LoU=";
         };
 
-      inherit (import ../flake/outputs/apps/deploy/_registry.nix { inherit self lib; })
-        mkNixContainer
-        ;
+      inherit (k3sRegistry) mkNixContainer;
 
       performanceFavoredPodSpec = labels: {
         affinity = preferPerformanceNodes;

@@ -10,7 +10,7 @@ Keep the runtime/image work separate. Read this runbook from the branch tip
 throughout: intermediate commits may lack it or contain obsolete instructions.
 
 ```sh
-git show HEAD:modules/flake/outputs/apps/deploy/local-storage.md
+git show HEAD:modules/k3s/local-storage.md
 git worktree add --detach ~/k3s-rollout 90d37ef
 cd ~/k3s-rollout
 ```

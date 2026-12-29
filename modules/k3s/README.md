@@ -1,5 +1,11 @@
 # Deploying the k3s environment
 
+`workloads.nix` shares the private registry with the Kubernetes library
+and deployment planner. `node.nix` provides the NixOS workload options,
+images, persistence and privileged helper. `deploy.nix` packages the CLI
+and builds the plan and preview. The node and client share protocol types
+in `deployment/helper.py`; the node runs that file with isolated Python.
+
 > **Storage migration:** Follow [the staged local storage runbook](local-storage.md)
 > before deploying this branch to a cluster running Longhorn.
 > Already on v3? [Provision the two storage images](local-storage.md#8-native-storage-images)
@@ -22,7 +28,7 @@ From the repository root:
 
 ```sh
 nix develop .#deployment -c bash -ec '
-  cd modules/flake/outputs/apps/deploy
+  cd modules/k3s
   ty check
   python3 -B -m unittest tests.test_deploy
 '
@@ -247,7 +253,7 @@ Workloads can read the whole host store. Keep secrets outside it.
 | `abort-pending` | Reapply and verify current before clearing pending. Requires a current deployment. |
 
 All apply modes can prune resources. Change `generationsToKeep` (default
-10) in `modules/flake/outputs/apps/deploy/main.nix`. Register controllers under
+10) in `modules/k3s/deploy.nix`. Register controllers under
 `workloadControllers."namespace/controller"` in their Kubernetes module.
 Use the `name` attributes of the same `mkNixContainer` values that supply
 the pod specs; set `daemon = true` for DaemonSets. The plan checks the
