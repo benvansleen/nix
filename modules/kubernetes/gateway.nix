@@ -24,6 +24,15 @@
           '';
           domain = "vansleen.dev";
           secretName = "gateway-vansleen-dev-tls";
+          minTlsVersion = "VersionTLS13";
+          # Post-quantum hybrid key exchanges only, per Traefik's
+          # harvest-now-decrypt-later warnings. Pure MLKEM1024 is
+          # omitted: it is not enabled by default upstream.
+          pqCurvePreferences = [
+            "X25519MLKEM768"
+            "SecP256r1MLKEM768"
+            "SecP384r1MLKEM1024"
+          ];
         in
         lib.mkIf cfg.enable {
           nixidy.applicationImports = [
@@ -40,8 +49,41 @@
             helm.releases.traefik = {
               chart = charts.traefik.traefik;
               values = (self.lib.performanceFavoredPodSpec { "app.kubernetes.io/name" = "traefik"; }) // {
+                # Drop (rather than reject) headers whose names alias
+                # Traefik-managed headers (e.g. X_Auth_User), so
+                # backends deriving variable names from header names
+                # cannot be spoofed. Global default: applies to every
+                # entrypoint without its own strategy (web, websecure,
+                # traefik, metrics).
+                global.aliasHeadersStrategy = "delete";
+
+                # Backend TLS (Traefik -> backends): TLS 1.3 with
+                # post-quantum key exchange only.
+                serversTransport = {
+                  minVersion = minTlsVersion;
+                  curvePreferences = pqCurvePreferences;
+                };
+                tcpServersTransport = {
+                  tls.minVersion = minTlsVersion;
+                  tls.curvePreferences = pqCurvePreferences;
+                };
+
+                # Default TLSOption for CRD routers (e.g. the dashboard
+                # IngressRoute). Gateway listeners ignore this in
+                # Traefik >= 3.8 and need tls.options instead (below).
+                tlsOptions.default = {
+                  minVersion = minTlsVersion;
+                  curvePreferences = pqCurvePreferences;
+                };
+
                 providers = {
-                  kubernetesCRD.enabled = true;
+                  kubernetesCRD = {
+                    enabled = true;
+                    # Collision-safe generated names (namespace-aware).
+                    # No @kubernetescrd references exist in this repo,
+                    # so the rename breaks nothing internal.
+                    safeNaming = true;
+                  };
                   kubernetesIngress.enabled = false;
                   kubernetesGateway.enabled = true;
                 };
@@ -63,6 +105,10 @@
                       certificateRefs = [
                         { name = secretName; }
                       ];
+                      options = {
+                        "traefik.io/tls-min-version" = minTlsVersion;
+                        "traefik.io/tls-curve-preferences" = lib.concatStringsSep "," pqCurvePreferences;
+                      };
                     };
                     # *.${domain} does not match two-level names like
                     # desktop.opencode.${domain}.
@@ -74,6 +120,10 @@
                       certificateRefs = [
                         { name = secretName; }
                       ];
+                      options = {
+                        "traefik.io/tls-min-version" = minTlsVersion;
+                        "traefik.io/tls-curve-preferences" = lib.concatStringsSep "," pqCurvePreferences;
+                      };
                     };
                   };
                 };
