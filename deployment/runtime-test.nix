@@ -7,27 +7,57 @@ let
   };
   plain = mk { };
   direct = mk { init = false; };
-  # Use the same exec chain as the privileged wrappers, without requiring
-  # root, a writable filesystem, or an /entrypoint mount in a Nix builder.
+  # A Nix builder cannot change UID. Check the requested credentials and
+  # hand off to real setpriv with an unprivileged operation instead.
+  checkDrop = pkgs.writeShellScriptBin "setpriv" ''
+    set -eu
+    test "$PREPARED" = yes
+    test "$1" = --reuid=1000
+    test "$2" = --regid=100
+    test "$3" = --clear-groups
+    test "$4" = --inh-caps=+net_bind_service,+net_raw
+    test "$5" = --ambient-caps=+net_bind_service,+net_raw
+    test "$6" = --
+    test "$7" = ${pkgs.lib.getExe pkgs.tini}
+    shift 6
+    exec ${pkgs.lib.getExe' pkgs.util-linux "setpriv"} --no-new-privs -- "$@"
+  '';
   setup =
     import ./runtime.nix
       {
-        inherit pkgs;
+        pkgs = pkgs // {
+          util-linux = checkDrop;
+        };
         name = "setup-probe";
-        entrypoint = pkgs.writeShellScript "setup" ''
-          test "$SSL_CERT_FILE" = /entrypoint/ca-bundle.crt || exit 1
-          test "$TZDIR" = /entrypoint/zoneinfo || exit 1
-          exec ${pkgs.lib.getExe' pkgs.util-linux "setpriv"} --no-new-privs \
-            "$INIT" -- ${pkgs.python3}/bin/python3 "$@"
-        '';
+        entrypoint = "${pkgs.python3}/bin/python3";
       }
       {
-        init = "after-setup";
+        user = 1000;
+        group = 100;
+        ambientCapabilities = [
+          "net_bind_service"
+          "net_raw"
+        ];
+        setup = ''
+          test "$SSL_CERT_FILE" = /entrypoint/ca-bundle.crt
+          test "$TZDIR" = /entrypoint/zoneinfo
+          export PREPARED=yes
+        '';
         certificates = true;
         shell = true;
         timezones = true;
       };
+  failed = mk { setup = "false"; };
+  rejected = args: !(builtins.tryEval (mk args).outPath).success;
 in
+assert rejected { init = "after-setup"; };
+assert rejected { user = 1000; };
+assert rejected { group = 100; };
+assert rejected {
+  user = 0;
+  group = 100;
+};
+assert rejected { ambientCapabilities = [ "net_admin" ]; };
 assert (mk { certificates = true; }).outPath != plain.outPath;
 assert (mk { shell = true; }).outPath != plain.outPath;
 assert (mk { timezones = true; }).outPath != plain.outPath;
@@ -36,7 +66,7 @@ pkgs.runCommand "check-workload-runtime" { } ''
   for path in init bin/bash ca-bundle.crt zoneinfo; do
     test ! -L "${plain}/$path"
   done
-  test -x ${setup}/init
+  test ! -L ${setup}/init
   test -x ${setup}/bin/bash
   test -s ${setup}/ca-bundle.crt
   test -f ${setup}/zoneinfo/UTC
@@ -44,6 +74,7 @@ pkgs.runCommand "check-workload-runtime" { } ''
   # The Nix builder already has PID 1. Exercise Tini's equivalent subreaper mode.
   export TINI_SUBREAPER=1
   ${pkgs.python3}/bin/python3 ${../test_runtime.py} ${plain}/run
-  INIT=${setup}/init ${pkgs.python3}/bin/python3 ${../test_runtime.py} ${setup}/run
+  ${pkgs.python3}/bin/python3 ${../test_runtime.py} ${setup}/run
+  ${failed}/run -c 'raise SystemExit(42)' && exit 1 || test "$?" = 1
   touch "$out"
 ''

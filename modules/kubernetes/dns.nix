@@ -7,59 +7,60 @@ let
   pihole = self.lib.mkNixContainer {
     name = "pihole";
     runtime = {
-      init = "after-setup";
+      user = 1000;
+      group = 1000;
+      ambientCapabilities = [
+        "net_bind_service"
+        "net_raw"
+      ]
+      ++ (if dhcp then [ "net_admin" ] else [ ]);
       shell = true;
       certificates = true;
       timezones = true;
     };
     # The wrapper creates passwd, cron and FHS paths before dropping privileges.
     writableRoot = true;
-    package =
+    package = pkgs: pkgs.pihole-ftl;
+    runtime.setup =
       pkgs:
       let
         webroot = pkgs.runCommand "pihole-webroot" { } ''
           mkdir -p "$out/admin"
           cp -r ${pkgs.pihole-web}/share/. "$out/admin/"
         '';
-      in
-      pkgs.writeShellApplication {
-        name = "pihole-server";
-        runtimeInputs = with pkgs; [
-          bash
-          coreutils
+        tools = pkgs.lib.makeBinPath [
+          pkgs.bash
+          pkgs.coreutils
           pkgs.pihole
-          pihole-ftl
-          util-linux
+          pkgs.pihole-ftl
+          pkgs.util-linux
         ];
-        text = /* sh */ ''
-          export FTLCONF_webserver_paths_webroot=${webroot}
-          export FTLCONF_webserver_paths_webhome=/admin/
-          # Match the persisted database and lease ownership from the Pi-hole image.
-          mkdir -p /var/log/pihole /run/pihole /var/www /etc/crontabs
-          ln -sfT ${webroot} /var/www/html
-          printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'pihole:x:1000:1000:Pi-hole:/etc/pihole:/bin/sh' > /etc/passwd
-          printf '%s\n' 'root:x:0:' 'pihole:x:1000:' > /etc/group
-          chown 1000:1000 /var/log/pihole /run/pihole /run
-          if [ ! -s /etc/pihole/gravity.db ]; then
-            chown 1000:1000 /etc/pihole
-            setpriv --reuid=1000 --regid=1000 --clear-groups pihole updateGravity
-          fi
-          setpriv --reuid=1000 --regid=1000 --clear-groups bash -c 'cat > /etc/pihole/versions' <<'EOF'
-          CORE_VERSION=v${pkgs.pihole.version}
-          WEB_VERSION=v${pkgs.pihole-web.version}
-          FTL_VERSION=v${pkgs.pihole-ftl.version}
-          EOF
-          cat > /etc/crontabs/pihole <<'EOF'
-          45 3 * * 0 pihole updateGravity >/var/log/pihole/pihole_updateGravity.log 2>&1
-          0 0 * * * pihole flush once quiet
-          EOF
-          ${pkgs.busybox}/bin/crond -c /etc/crontabs
-          caps="+net_bind_service,+net_raw${pkgs.lib.optionalString dhcp ",+net_admin"}"
-          exec setpriv --reuid=1000 --regid=1000 --clear-groups \
-            --inh-caps="$caps" --ambient-caps="$caps" \
-            /entrypoint/init -- pihole-FTL no-daemon
-        '';
-      };
+      in
+      /* sh */ ''
+        export PATH=${tools}:"''${PATH:-/bin}"
+        export FTLCONF_webserver_paths_webroot=${webroot}
+        export FTLCONF_webserver_paths_webhome=/admin/
+        # Match the persisted database and lease ownership from the Pi-hole image.
+        mkdir -p /var/log/pihole /run/pihole /var/www /etc/crontabs
+        ln -sfT ${webroot} /var/www/html
+        printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'pihole:x:1000:1000:Pi-hole:/etc/pihole:/bin/sh' > /etc/passwd
+        printf '%s\n' 'root:x:0:' 'pihole:x:1000:' > /etc/group
+        chown 1000:1000 /var/log/pihole /run/pihole /run
+        if [ ! -s /etc/pihole/gravity.db ]; then
+          chown 1000:1000 /etc/pihole
+          setpriv --reuid=1000 --regid=1000 --clear-groups pihole updateGravity
+        fi
+        setpriv --reuid=1000 --regid=1000 --clear-groups bash -c 'cat > /etc/pihole/versions' <<'EOF'
+        CORE_VERSION=v${pkgs.pihole.version}
+        WEB_VERSION=v${pkgs.pihole-web.version}
+        FTL_VERSION=v${pkgs.pihole-ftl.version}
+        EOF
+        cat > /etc/crontabs/pihole <<'EOF'
+        45 3 * * 0 pihole updateGravity >/var/log/pihole/pihole_updateGravity.log 2>&1
+        0 0 * * * pihole flush once quiet
+        EOF
+        ${pkgs.busybox}/bin/crond -c /etc/crontabs
+      '';
   };
   unbound = self.lib.mkNixContainer {
     name = "unbound";
@@ -349,6 +350,7 @@ in
                       dnsPolicy = "Default";
                       containers = {
                         pihole = {
+                          args = [ "no-daemon" ];
                           resources.requests = {
                             cpu = "50m";
                             memory = "96Mi";

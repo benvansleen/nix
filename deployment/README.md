@@ -128,10 +128,27 @@ runtime = {
 
 Tini runs as PID 1, forwards signals to its direct child, reaps orphans and
 returns the child's exit status. Application wrappers must `exec` their
-long-running process. For setup that drops privileges, use `init = "after-setup"`
-and finish with `exec setpriv … /entrypoint/init -- program …` as Pi-hole
-and OpenCode do. This keeps Tini and its child under the same UID. During
-setup the wrapper itself is PID 1. Tini does not supervise or restart cron.
+long-running process. For privileged preparation, declare the final identity:
+
+```nix
+runtime = {
+  user = 1000;
+  group = 100;
+  setup = pkgs: ''
+    ${pkgs.coreutils}/bin/chown 1000:100 /data
+  '';
+};
+```
+
+`setup` is shell text or a function from node packages to shell text. It
+runs as PID 1 under the container's initial security context, with strict
+shell errors. Exported variables persist. Let setup return normally; the
+runtime then uses `setpriv` to clear supplementary groups and switch to
+the specified UID/GID before launching Tini and the application. Both IDs
+must be positive and set together. Omit both to keep the container identity.
+The pod must explicitly grant the initial identity and capabilities needed
+for setup. Pi-hole also declares `ambientCapabilities` to retain the network
+capabilities it needs after dropping privileges. Tini does not supervise cron.
 
 The image maps `/var/run` to `/run`. Optional symlinks resolve only when
 the corresponding facility is enabled: `shell` supplies `/bin/sh` and

@@ -11,90 +11,84 @@ let
   # run the unjailed binary directly.
   server = self.lib.mkNixContainer {
     name = "opencode";
-    runtime.init = "after-setup";
+    runtime.user = userUid;
+    runtime.group = userGid;
     # The entrypoint populates FHS paths before dropping privileges.
     writableRoot = true;
     package =
       pkgs:
-      let
-        # FHS root for the server and everything it spawns (shell tool,
-        # opencode-pty, downloaded helpers): upstream binaries expect
-        # system loader/lib paths (/lib64/ld-linux-*.so.*) that the
-        # workload image lacks. /nix must stay read-only (hostPath mount),
-        # hence the shadowing ro-bind in extraBwrapArgs.
-        fhs = pkgs.buildFHSEnv {
-          name = "opencode-fhs";
-          targetPkgs =
-            pkgs: with pkgs; [
-              cacert
-              fd
-              git
-              openssh
-              ripgrep
-              util-linux
-            ];
-          runScript = "${pkgs.opencode.unjailed}/bin/opencode";
-          extraBuildCommands = /* sh */ ''
-            ln -s ${pkgs.opencode.unjailed}/bin/opencode $out/usr/bin/opencode
-          '';
-          extraBwrapArgs = [
-            "--ro-bind"
-            "/nix"
-            "/nix"
-            # The workload image has no passwd/group or CA certs (FHS
-            # skips its own ssl/ expecting the host's); the entrypoint
-            # generates the former under /data/fhs-etc at runtime.
-            "--ro-bind"
-            "/data/fhs-etc/passwd"
-            "/etc/passwd"
-            "--ro-bind"
-            "/data/fhs-etc/group"
-            "/etc/group"
-            "--ro-bind"
-            "${pkgs.cacert}/etc/ssl/certs"
-            "/etc/ssl/certs"
+      # FHS root for the server and everything it spawns (shell tool,
+      # opencode-pty, downloaded helpers): upstream binaries expect
+      # system loader/lib paths (/lib64/ld-linux-*.so.*) that the
+      # workload image lacks. /nix must stay read-only (hostPath mount),
+      # hence the shadowing ro-bind in extraBwrapArgs.
+      pkgs.buildFHSEnv {
+        name = "opencode-fhs";
+        targetPkgs =
+          pkgs: with pkgs; [
+            cacert
+            fd
+            git
+            openssh
+            ripgrep
+            util-linux
           ];
-        };
-      in
-      pkgs.writeShellApplication {
-        name = "opencode-server";
-        runtimeInputs = with pkgs; [
-          bash
-          coreutils
-          util-linux
-        ];
-        text = /* sh */ ''
-          uid=${toString userUid}
-          # Primary gid from the user config, not $HOME's group: only
-          # the creator's gid is mapped in the FHS user namespace, and
-          # this makes created files land with the user's primary
-          # group on the host.
-          gid=${toString userGid}
-
-          # Keep the existing ownership contract on migrated volumes.
-          chown -R "$uid:$gid" /data
-
-          # The workload image has no passwd/group; generate them for the
-          # FHS binds (see extraBwrapArgs).
-          mkdir -p /data/fhs-etc
-          printf '%s\n' \
-            'root:x:0:0:root:/root:/bin/sh' \
-            "${user.name}:x:$uid:$gid:${user.description}:$HOME:/bin/sh" \
-            > /data/fhs-etc/passwd
-          printf '%s\n' \
-            'root:x:0:' \
-            "${user.group}:x:$gid:${user.name}" \
-            "${user.name}:x:$uid:${user.name}" \
-            > /data/fhs-etc/group
-          # --service: register in $HOME's state dir (visible on the
-          # host through the home mount) and take the password from the
-          # host service config; clients discover us from there.
-          # Drop to the home owner before FHS (its user namespace maps
-          # the creator's uid/gid); caps clear on the uid change.
-          exec setpriv --reuid="$uid" --regid="$gid" --clear-groups \
-            /entrypoint/init -- ${fhs}/bin/opencode-fhs serve --service --hostname 0.0.0.0 --port 4096
+        runScript = "${pkgs.opencode.unjailed}/bin/opencode";
+        extraBuildCommands = /* sh */ ''
+          ln -s ${pkgs.opencode.unjailed}/bin/opencode $out/usr/bin/opencode
         '';
+        extraBwrapArgs = [
+          "--ro-bind"
+          "/nix"
+          "/nix"
+          # The workload image has no passwd/group or CA certs (FHS
+          # skips its own ssl/ expecting the host's); the entrypoint
+          # generates the former under /data/fhs-etc at runtime.
+          "--ro-bind"
+          "/data/fhs-etc/passwd"
+          "/etc/passwd"
+          "--ro-bind"
+          "/data/fhs-etc/group"
+          "/etc/group"
+          "--ro-bind"
+          "${pkgs.cacert}/etc/ssl/certs"
+          "/etc/ssl/certs"
+        ];
       };
+    executable = "opencode-fhs";
+    runtime.setup = pkgs: /* sh */ ''
+      export PATH=${
+        pkgs.lib.makeBinPath [
+          pkgs.bash
+          pkgs.coreutils
+          pkgs.util-linux
+        ]
+      }:"''${PATH:-/bin}"
+      uid=${toString userUid}
+      # Primary gid from the user config, not $HOME's group: only
+      # the creator's gid is mapped in the FHS user namespace, and
+      # this makes created files land with the user's primary
+      # group on the host.
+      gid=${toString userGid}
+
+      # Root phase: normalize /data ownership for the unprivileged
+      # server. kubelet creates the hostPath root-owned and does not
+      # apply fsGroup to hostPath volumes
+      chown -R "$uid:$gid" /data
+
+      # The workload image has no passwd/group; generate them for the
+      # FHS binds (see extraBwrapArgs).
+      mkdir -p /data/fhs-etc
+      printf '%s\n' \
+        'root:x:0:0:root:/root:/bin/sh' \
+        "${user.name}:x:$uid:$gid:${user.description}:$HOME:/bin/sh" \
+        > /data/fhs-etc/passwd
+      printf '%s\n' \
+        'root:x:0:' \
+        "${user.group}:x:$gid:${user.name}" \
+        "${user.name}:x:$uid:${user.name}" \
+        > /data/fhs-etc/group
+    '';
   };
   # A DaemonSet pod cannot be labelled by node, so generate one DaemonSet
   # per registered host; each is pinned by nodeSelector and labelled by node.
@@ -193,6 +187,15 @@ in
                             nodeSelector."kubernetes.io/hostname" = node;
                             automountServiceAccountToken = false;
                             containers.opencode = {
+                              # Register the service under the mounted home for host clients.
+                              args = [
+                                "serve"
+                                "--service"
+                                "--hostname"
+                                "0.0.0.0"
+                                "--port"
+                                "4096"
+                              ];
                               resources = {
                                 requests = {
                                   cpu = "100m";
