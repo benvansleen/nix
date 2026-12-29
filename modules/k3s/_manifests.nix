@@ -20,6 +20,36 @@ let
     inherit (env) environmentPackage;
     applyAppNames = lib.remove nixidy.appOfApps.name nixidy.publicApps;
   };
+  # kubectl 1.37's default prune set minus deprecated core/v1/Endpoints.
+  # Keep removed kinds eligible even when no objects of that kind remain.
+  # EndpointSlices are controller-managed and were never in the default set.
+  pruneKinds = [
+    "core/v1/ConfigMap"
+    "core/v1/PersistentVolumeClaim"
+    "core/v1/Pod"
+    "core/v1/ReplicationController"
+    "core/v1/Secret"
+    "core/v1/Service"
+    "batch/v1/Job"
+    "batch/v1/CronJob"
+    "networking.k8s.io/v1/Ingress"
+    "apps/v1/DaemonSet"
+    "apps/v1/Deployment"
+    "apps/v1/ReplicaSet"
+    "apps/v1/StatefulSet"
+    "core/v1/Namespace"
+    "core/v1/PersistentVolume"
+  ];
+  selector = ''--prune --selector "${emitter.labelPrefix}/manifests=${nixidy.env}"'';
+  flags = lib.concatMapStringsSep " " (kind: "--prune-allowlist ${kind}") pruneKinds;
+  # Only the manifests pass uses implicit defaults. Preserve nixidy's
+  # namespace-only pass and the unpruned server-side CRD pass.
+  script =
+    assert lib.assertMsg (
+      lib.count (line: lib.hasSuffix selector (lib.trim line)) (lib.splitString "\n" emitted.applyScript)
+      == 1
+    ) "Unexpected nixidy manifest prune flags; review the explicit allowlist";
+    builtins.replaceStrings [ selector ] [ "${selector} ${flags}" ] emitted.applyScript;
   verb = if preview then "Comparing" else "Applying";
   classes = [
     "crds"
@@ -41,10 +71,10 @@ let
     + "time ";
   # Split only the read-only preview at the pinned emitter's phase headers.
   # Keep each original pipeline intact, especially the two prune selectors.
-  parts = builtins.split "echo \"Applying (crds|namespaces|manifests)\"\n" emitted.applyScript;
+  parts = builtins.split "echo \"Applying (crds|namespaces|manifests)\"\n" script;
   # builtins.split drops string context; retain the renderer, adapter and
   # environment as dependencies of the generated preview.
-  parallel = lib.addContextFrom emitted.applyScript /* sh */ ''
+  parallel = lib.addContextFrom script /* sh */ ''
     set -eo pipefail
     ${lib.concatImapStringsSep "\n" (i: class: ''
       phase_${class}() {
@@ -81,7 +111,7 @@ let
     if preview then
       parallel
     else
-      builtins.replaceStrings (map header classes) (map timed classes) emitted.applyScript
+      builtins.replaceStrings (map header classes) (map timed classes) script
   );
 in
 assert lib.assertMsg (

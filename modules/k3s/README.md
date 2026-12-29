@@ -72,8 +72,11 @@ and the total to stderr. These timings include rendering, API calls, pruning
 and any diff display, excluding Nix builds, staging and rollout verification.
 Only these manifest passes use a private kubectl build with client-go defaults
 of 25 requests/s and a burst of 40 per rate limiter. The first build on
-each architecture can be expensive. Prune coverage and class ordering are
-unchanged. If the API server shows pressure, compare against `43ea43a`
+each architecture can be expensive. The manifest prune allowlist in
+`_manifests.nix` pins kubectl 1.37's defaults except deprecated Endpoints.
+It retains Namespace and PersistentVolume coverage under the existing selector.
+Neither Endpoints nor EndpointSlices are pruned. Review the list on upgrades.
+If the API server shows pressure, compare against `43ea43a`
 (same instrumentation with stock kubectl) using `deploy.diff`. Historical
 rollbacks still use their originally pinned apply programs.
 

@@ -32,7 +32,7 @@ let
     if [[ -n "''${K3S_DIFF_WORK:-}" ]]; then
       case "$*" in
         --server-side*) phase=crds ;;
-        *--prune-allowlist*) phase=namespaces ;;
+        *'/namespaces='*) phase=namespaces ;;
         *) phase=manifests ;;
       esac
       touch "$K3S_DIFF_WORK/$phase.started"
@@ -46,7 +46,7 @@ let
     fi
     case "$*" in
       --server-side*) exit "$CRD_STATUS" ;;
-      *--prune-allowlist*) exit "$NS_STATUS" ;;
+      *'/namespaces='*) exit "$NS_STATUS" ;;
       *) exit 0 ;;
     esac
   '';
@@ -98,6 +98,16 @@ let
   };
 in
 pkgs.runCommand "deployment-diff-test" { } ''
+  check_pruning() {
+    grep -Fx -- '--prune --selector apps.nixidy.dev/namespaces=k3s --prune-allowlist core/v1/Namespace' calls
+    local expected='--prune --selector apps.nixidy.dev/manifests=k3s'
+    for kind in core/v1/{ConfigMap,PersistentVolumeClaim,Pod,ReplicationController,Secret,Service} \
+      batch/v1/{Job,CronJob} networking.k8s.io/v1/Ingress \
+      apps/v1/{DaemonSet,Deployment,ReplicaSet,StatefulSet} core/v1/{Namespace,PersistentVolume}; do
+      expected+=" --prune-allowlist $kind"
+    done
+    grep -Fx -- "$expected" calls
+  }
   check() {
     rm -f calls streams
     rc=0
@@ -116,13 +126,13 @@ pkgs.runCommand "deployment-diff-test" { } ''
   test "$(cat output)" = $'crds\nnamespaces\nmanifests'
   test "$(grep -c 'apps.nixidy.dev/application: dns' streams)" = 4
   grep -Fx -- '--server-side --force-conflicts --concurrency=4' calls
-  grep -Fx -- '--prune --selector apps.nixidy.dev/namespaces=k3s --prune-allowlist core/v1/Namespace' calls
-  grep -Fx -- '--prune --selector apps.nixidy.dev/manifests=k3s' calls
+  check_pruning
   check 1 2 2
   check 2 1 2
   rm -f calls
   CRD_STATUS=0 NS_STATUS=0 ${apply} 2>timing
   grep -Fx -- '--server-side --force-conflicts' calls
+  check_pruning
   grep -F 'Applying total:' timing
   test "$(wc -l < calls)" = 3
   rm -f calls
