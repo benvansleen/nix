@@ -205,20 +205,22 @@ Both the controller and BusyBox helper use `Never`. Their tags hash the
 image derivations for both architectures, so a change on either architecture
 can require reprovisioning **every** node.
 
-1. Run `nix eval --json .#k3sStorageImages` and save the `provisioner` and
-   `helper` references. Persistently switch each node's NixOS configuration
+1. Persistently switch each node's NixOS configuration
    to this same revision using your normal host rollout. Leave manifests
    alone until all three nodes have imported both native images.
-2. On each node, from the same checkout, run the following in Bash.
+2. On each node, from the same checkout, read the expected references from
+   the rendered Deployment and helper ConfigMap and check them in Bash.
    Stop on a failed check. Import is asynchronous; see the [image
    troubleshooting steps](README.md#provisioning-the-workload-image).
 
 ```bash
-set -e
+set -eo pipefail
 systemctl status k3s-images.service --no-pager
+manifests="$(nix build --no-link --print-out-paths .#k3sDeployment.environmentPackage)"
 cri="$(nix build --no-link --print-out-paths nixpkgs#cri-tools)/bin/crictl"
-for key in provisioner helper; do
-  ref="$(nix eval --raw ".#k3sStorageImages.$key")"
+for name in local-path-provisioner busybox; do
+  ref="$(grep -RhoE "localhost/$name:[0-9a-f]{64}" "$manifests" | sort -u)"
+  [[ "$ref" != *$'\n'* ]] || { echo "Ambiguous references for $name" >&2; exit 1; }
   sudo "$cri" --config /dev/null \
     --runtime-endpoint unix:///run/k3s/containerd/containerd.sock inspecti "$ref" >/dev/null
   echo "Found $ref"

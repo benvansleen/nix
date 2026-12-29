@@ -106,7 +106,6 @@ in
   };
 
   flake = {
-    k3sStorageImages = references;
     modules.kubernetes.local-storage = {
       applications.local-storage = {
         inherit namespace;
