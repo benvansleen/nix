@@ -1,4 +1,9 @@
-{ inputs, moduleWithSystem, ... }:
+{
+  inputs,
+  lib,
+  withSystem,
+  ...
+}:
 
 let
   # Based on rancher/local-path-provisioner v0.0.39 deploy/local-path-storage.yaml.
@@ -40,8 +45,58 @@ let
   };
 
   pname = "local-path-provisioner";
-  imageName = "localhost/${pname}";
-  imageTag = inputs._meta.local-path-provisioner.version;
+  version = inputs._meta.local-path-provisioner.version;
+  systems = [
+    "x86_64-linux"
+    "aarch64-linux"
+  ];
+  native =
+    system:
+    withSystem system (
+      { pkgs, self', ... }: {
+        provisioner =
+          tag:
+          pkgs.dockerTools.buildImage {
+            inherit tag;
+            name = "localhost/${pname}";
+            copyToRoot = pkgs.buildEnv {
+              name = "image-root";
+              paths = [ self'.packages.local-path-provisioner ];
+              pathsToLink = [ "/bin" ];
+            };
+            extraCommands = /* sh */ ''
+              mkdir -p etc/ssl/certs
+              cp ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt etc/ssl/certs/ca-certificates.crt
+            '';
+          };
+        helper =
+          tag:
+          pkgs.dockerTools.buildImage {
+            inherit tag;
+            name = "localhost/busybox";
+            copyToRoot = pkgs.buildEnv {
+              name = "image-root";
+              paths = [ pkgs.busybox ];
+              pathsToLink = [ "/bin" ];
+            };
+            config.Cmd = [ "/bin/sh" ];
+          };
+      }
+    );
+  # Hash fixed-tag recipes to avoid a circular dependency on the final tag.
+  # Both native builds share a manifest; neither pulls in the other's closure.
+  recipes = lib.genAttrs systems native;
+  tags = lib.mapAttrs (
+    key: _:
+    let
+      paths = map (system: (recipes.${system}.${key} "seed").drvPath) systems;
+    in
+    builtins.hashString "sha256" (builtins.unsafeDiscardStringContext (builtins.toJSON paths))
+  ) recipes.x86_64-linux;
+  images = system: lib.mapAttrs (key: build: build tags.${key}) recipes.${system};
+  references = lib.mapAttrs (_: image: "${image.imageName}:${image.imageTag}") (
+    images "x86_64-linux"
+  );
 in
 {
   flake-file.inputs.local-path-provisioner = {
@@ -51,7 +106,8 @@ in
   };
 
   flake = {
-    modules.kubernetes.local-storage = { pkgs, ... }: {
+    k3sStorageImages = references;
+    modules.kubernetes.local-storage = {
       applications.local-storage = {
         inherit namespace;
         createNamespace = true;
@@ -136,7 +192,7 @@ in
                 containers = [
                   {
                     name = "helper-pod";
-                    image = "localhost/busybox:${pkgs.busybox.version}";
+                    image = references.helper;
                     imagePullPolicy = "Never";
                   }
                 ];
@@ -153,7 +209,7 @@ in
                 serviceAccountName = account;
                 volumes.config.configMap.name = "local-path-config";
                 containers.provisioner = {
-                  image = "${imageName}:${imageTag}";
+                  image = references.provisioner;
                   imagePullPolicy = "Never";
                   command = [
                     "local-path-provisioner"
@@ -180,48 +236,19 @@ in
       };
     };
 
-    modules.nixos.k3s-local-storage = moduleWithSystem (
-      { self', ... }:
-      { pkgs, ... }:
-
-      {
-        services.k3s.images = [
-          (pkgs.dockerTools.buildImage {
-            name = imageName;
-            tag = imageTag;
-            copyToRoot = pkgs.buildEnv {
-              name = "image-root";
-              paths = [ self'.packages.local-path-provisioner ];
-              pathsToLink = [ "/bin" ];
-            };
-            extraCommands = /* sh */ ''
-              mkdir -p etc/ssl/certs usr/bin
-              cp ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt etc/ssl/certs/ca-certificates.crt
-            '';
-          })
-          (pkgs.dockerTools.buildImage {
-            name = "localhost/busybox";
-            tag = pkgs.busybox.version;
-            copyToRoot = pkgs.buildEnv {
-              name = "image-root";
-              paths = [ pkgs.busybox ];
-              pathsToLink = [ "/bin" ];
-            };
-            config.Cmd = [ "/bin/sh" ];
-          })
-        ];
-      }
-    );
+    modules.nixos.k3s-local-storage = { pkgs, ... }: {
+      services.k3s.images = lib.attrValues (images pkgs.stdenv.hostPlatform.system);
+    };
   };
 
   perSystem = { pkgs, ... }: {
     packages.local-path-provisioner = pkgs.buildGoModule {
-      inherit pname;
-      version = imageTag;
+      inherit pname version;
       src = inputs.local-path-provisioner;
       postPatch = /* sh */ ''
         # pinned nixpkgs ships go 1.27.4; upstream go.mod requires 1.27.5
-        sed -i -E 's/^go 1\.27\.[0-9]+/go 1.27/' go.mod
+        grep -Fxq 'go 1.27.5' go.mod
+        substituteInPlace go.mod --replace-fail 'go 1.27.5' 'go 1.27.4'
       '';
       vendorHash = null;
       meta.mainProgram = pname;
