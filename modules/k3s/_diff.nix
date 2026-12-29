@@ -26,9 +26,19 @@ let
       exit 2
     fi
     shift 3
+    input=-
+    if [[ "''${1:-}" == --server-side ]]; then
+      # kubectl parallelizes files, not YAML documents in a single stdin
+      # stream. Only CRDs use server-side apply and have no prune tracker.
+      [[ "$*" == "--server-side --force-conflicts" ]] || exit 2
+      input="$K3S_DIFF_WORK/resources"
+      mkdir "$input"
+      csplit -s -z -f "$input/crd-" -b '%06d.yaml' - '/^---$/' '{*}'
+      set -- "$@" --concurrency=4
+    fi
     # A difference is success for the pipeline. Propagate real errors so
     # pipefail also catches a failed renderer, even when diff returned 1.
-    ${kubectl}/bin/kubectl --context "$K3S_DIFF_CONTEXT" diff -f - "$@" || {
+    ${kubectl}/bin/kubectl --context "$K3S_DIFF_CONTEXT" diff -f "$input" "$@" || {
       rc=$?
       [[ "$rc" == 1 ]] || exit "$rc"
       touch "$K3S_DIFF_CHANGED"
@@ -56,9 +66,14 @@ pkgs.writeShellScript "k3s-diff" ''
   export K3S_DIFF_CONTEXT="''${1:?missing kubectl context}"
   if [[ -t 1 && -z "''${NO_COLOR:-}" && -z "''${KUBECTL_EXTERNAL_DIFF:-}" ]]; then
     export KUBECTL_EXTERNAL_DIFF=${yamlDiff}
+    # The buffered workers no longer have a terminal for width detection.
+    if size=$(stty size <&1 2>/dev/null) && [[ "''${size##* }" != 0 ]]; then
+      export DFT_WIDTH="''${DFT_WIDTH:-''${size##* }}"
+    fi
   fi
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
+  export K3S_DIFF_WORK="$work"
   export K3S_DIFF_CHANGED="$work/changed"
   ${script} || exit 2
   if [[ -f "$K3S_DIFF_CHANGED" ]]; then

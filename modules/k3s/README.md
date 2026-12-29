@@ -61,6 +61,12 @@ Interactive previews use Difftastic for side-by-side YAML highlighting.
 Set `NO_COLOR=1` or redirect stdout for kubectl's plain unified diff.
 An explicit `KUBECTL_EXTERNAL_DIFF` takes precedence in all modes.
 
+Preview runs all three classes concurrently, buffering output in a private
+temporary directory and printing it in CRD, namespace, manifest order.
+Only the CRD preview uses four kubectl workers. Each prune pass still
+processes its whole stream with a single worker. Apply remains sequential.
+The preview total is wall time, so overlapping class timings do not add up.
+
 Preview and apply print resource counts, elapsed seconds per manifest class
 and the total to stderr. These timings include rendering, API calls, pruning
 and any diff display, excluding Nix builds, staging and rollout verification.

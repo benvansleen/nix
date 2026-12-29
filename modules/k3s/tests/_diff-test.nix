@@ -14,10 +14,36 @@ let
       [[ "$1" == apply ]] || exit 5
       shift
     fi
-    [[ "$1" == -f && "$2" == - ]] || exit 5
+    [[ "$1" == -f ]] || exit 5
+    input=$2
     shift 2
     echo "$*" >> calls
-    cat >> streams
+    if [[ "$input" == - ]]; then
+      cat >> streams
+    else
+      [[ "$*" == '--server-side --force-conflicts --concurrency=4' ]] || exit 5
+      files=("$input"/*.yaml)
+      [[ "''${#files[@]}" == 2 ]] || exit 5
+      for f in "''${files[@]}"; do
+        grep -q 'apps.nixidy.dev/crds: k3s' "$f"
+        cat "$f" >> streams
+      done
+    fi
+    if [[ -n "''${K3S_DIFF_WORK:-}" ]]; then
+      case "$*" in
+        --server-side*) phase=crds ;;
+        *--prune-allowlist*) phase=namespaces ;;
+        *) phase=manifests ;;
+      esac
+      touch "$K3S_DIFF_WORK/$phase.started"
+      for i in {1..100}; do
+        started=("$K3S_DIFF_WORK"/*.started)
+        [[ "''${#started[@]}" == 3 ]] && break
+        sleep 0.02
+      done
+      [[ "''${#started[@]}" == 3 ]] || exit 5
+      echo "$phase"
+    fi
     case "$*" in
       --server-side*) exit "$CRD_STATUS" ;;
       *--prune-allowlist*) exit "$NS_STATUS" ;;
@@ -45,6 +71,7 @@ let
             source.rendered = [ { } ];
           })
           [
+            "crds"
             "crds"
             "namespaces"
             "manifests"
@@ -74,24 +101,28 @@ pkgs.runCommand "deployment-diff-test" { } ''
   check() {
     rm -f calls streams
     rc=0
-    CRD_STATUS=$1 NS_STATUS=$2 ${preview} "test cluster" 2>timing || rc=$?
+    CRD_STATUS=$1 NS_STATUS=$2 ${preview} "test cluster" >output 2>timing || rc=$?
     cat timing >&2
     test "$rc" = "$3" || exit 1
   }
   check 0 0 0
-  for class in crds namespaces manifests; do
+  grep -F 'Comparing crds (2 resources)' timing
+  for class in namespaces manifests; do
     grep -F "Comparing $class (1 resource)" timing
     grep -F "$class: " timing
   done
   grep -F 'Comparing total:' timing
   check 1 0 1
-  test "$(grep -c 'apps.nixidy.dev/application: dns' streams)" = 3
-  grep -Fx -- '--server-side --force-conflicts' calls
+  test "$(cat output)" = $'crds\nnamespaces\nmanifests'
+  test "$(grep -c 'apps.nixidy.dev/application: dns' streams)" = 4
+  grep -Fx -- '--server-side --force-conflicts --concurrency=4' calls
   grep -Fx -- '--prune --selector apps.nixidy.dev/namespaces=k3s --prune-allowlist core/v1/Namespace' calls
   grep -Fx -- '--prune --selector apps.nixidy.dev/manifests=k3s' calls
   check 1 2 2
+  check 2 1 2
   rm -f calls
   CRD_STATUS=0 NS_STATUS=0 ${apply} 2>timing
+  grep -Fx -- '--server-side --force-conflicts' calls
   grep -F 'Applying total:' timing
   test "$(wc -l < calls)" = 3
   rm -f calls
