@@ -88,7 +88,7 @@ in
         storageClasses.local-persistent = {
           metadata.annotations = {
             defaultVolumeType = "local";
-            "storageclass.kubernetes.io/is-default-class" = "false";
+            "storageclass.kubernetes.io/is-default-class" = "true";
           };
           provisioner = "rancher.io/local-path";
           reclaimPolicy = "Retain";

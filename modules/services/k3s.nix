@@ -315,7 +315,6 @@
       {
         imports = with self.modules.nixos; [
           k3s-cert-manager
-          k3s-longhorn
           k3s-opencode
           k3s-pihole
           k3s-searx
@@ -363,7 +362,6 @@
       in
       {
         imports = with self.modules.nixos; [
-          k3s-longhorn
           k3s-opencode
         ];
 

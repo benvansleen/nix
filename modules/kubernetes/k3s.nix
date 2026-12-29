@@ -10,7 +10,6 @@
         descheduler
         gateway
         local-storage
-        longhorn
         monitoring
         nginx
         opencode
@@ -37,7 +36,6 @@
         cert-manager.enable = true;
         descheduler.enable = true;
         gateway.enable = true;
-        longhorn.enable = true;
         monitoring.enable = true;
         monitoring.grafana.dashboards = {
           node-exporter-full = {
