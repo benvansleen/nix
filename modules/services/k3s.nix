@@ -11,6 +11,7 @@
       }:
       {
         imports = [ self.modules.nixos.k3s-workloads ];
+
         options.modules.k3s = with lib; {
           users = mkOption {
             type = with types; listOf str;
