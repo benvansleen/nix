@@ -5,7 +5,7 @@ import time
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -35,11 +35,7 @@ def run(*args: str, data: str | None = None, timeout: int = 90) -> str:
 
 
 def now() -> str:
-    return (
-        datetime.now(timezone.utc)
-        .isoformat(timespec="microseconds")
-        .replace("+00:00", "Z")
-    )
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 class Cluster:
@@ -102,12 +98,7 @@ class Cluster:
         }
         spec = lock["spec"]
         if spec.get("holderIdentity"):
-            age = (
-                time.time()
-                - datetime.fromisoformat(
-                    spec["renewTime"].replace("Z", "+00:00")
-                ).timestamp()
-            )
+            age = time.time() - datetime.fromisoformat(spec["renewTime"]).timestamp()
             if age < spec["leaseDurationSeconds"] or not recovery:
                 pending = self.load().pending
                 raise RuntimeError(
