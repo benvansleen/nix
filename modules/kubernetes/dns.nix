@@ -3,29 +3,39 @@
 let
   namespace = "dns";
   secret-name = "pihole-webpassword";
+  # Dedicated Pi-hole uid/gid in the system range, next to unbound's
+  # 10553. Deliberately not 1000: that is ben's uid on the host
+  # (constants.users.ben), and Pi-hole's persisted files must not be
+  # ben-owned.
+  piholeUid = 10555;
+  piholeGid = 10555;
   dhcp = true;
   pihole = self.lib.mkNixContainer {
     name = "pihole";
     runtime = {
-      user = 1000;
-      group = 1000;
+      user = piholeUid;
+      group = piholeGid;
       setupAccount = {
         name = "pihole";
         group = "pihole";
         description = "Pi-hole";
         home = "/etc/pihole";
       };
+      # sys_nice lets FTL keep FTLCONF_misc_nice=-20 as an unprivileged
+      # user; Pi-hole is this LAN's essential DNS/DHCP service.
+      # net_admin is required by dnsmasq's startup capability check
+      # for DHCP, even though packet-socket creation and membership
+      # succeed without it.
       ambientCapabilities = [
         "net_bind_service"
         "net_raw"
-      ]
-      ++ (if dhcp then [ "net_admin" ] else [ ]);
+        "net_admin"
+        "sys_nice"
+      ];
       shell = true;
       certificates = true;
       timezones = true;
     };
-    # The wrapper creates cron and web paths before dropping privileges.
-    writableRoot = true;
     package = pkgs: pkgs.pihole-ftl;
     runtime.setup =
       pkgs:
@@ -46,24 +56,37 @@ let
         export PATH=${tools}:"''${PATH:-/bin}"
         export FTLCONF_webserver_paths_webroot=${webroot}
         export FTLCONF_webserver_paths_webhome=/admin/
-        # Match the persisted database and lease ownership from the Pi-hole image.
-        mkdir -p /var/log/pihole /run/pihole /var/www /etc/crontabs
-        ln -sfT ${webroot} /var/www/html
-        chown 1000:1000 /var/log/pihole /run/pihole /run
+        # The container starts as root (see the podSpec): this
+        # runtime seeds no ambient capabilities for non-root
+        # processes, so the launcher's setpriv drop+ambient raise
+        # needs a root start. This setup shell is transient; every
+        # long-lived process from here on drops to piholeUid.
+        setpriv --reuid=${toString piholeUid} --regid=${toString piholeGid} --clear-groups mkdir -p /var/log/pihole /run/pihole
         if [ ! -s /etc/pihole/gravity.db ]; then
-          chown 1000:1000 /etc/pihole
-          setpriv --reuid=1000 --regid=1000 --clear-groups pihole updateGravity
+          setpriv --reuid=${toString piholeUid} --regid=${toString piholeGid} --clear-groups pihole updateGravity
         fi
-        setpriv --reuid=1000 --regid=1000 --clear-groups bash -c 'cat > /etc/pihole/versions' <<'EOF'
+        setpriv --reuid=${toString piholeUid} --regid=${toString piholeGid} --clear-groups bash -c 'cat > /etc/pihole/versions' <<'EOF'
         CORE_VERSION=v${pkgs.pihole.version}
         WEB_VERSION=v${pkgs.pihole-web.version}
         FTL_VERSION=v${pkgs.pihole-ftl.version}
         EOF
-        cat > /etc/crontabs/pihole <<'EOF'
-        45 3 * * 0 pihole updateGravity >/var/log/pihole/pihole_updateGravity.log 2>&1
-        0 0 * * * pihole flush once quiet
-        EOF
-        ${pkgs.busybox}/bin/crond -c /etc/crontabs
+        # Busybox crond silently ignores jobs when run unprivileged,
+        # so poll once a minute for the two scheduled jobs instead.
+        setpriv --reuid=${toString piholeUid} --regid=${toString piholeGid} --clear-groups bash -c '
+          while true; do
+            sleep $((60 - $(date +%s) % 60))
+            case "$(date +%H:%M)" in
+              03:45)
+                if [ "$(date +%u)" = 7 ]; then
+                  pihole updateGravity >>/var/log/pihole/pihole_updateGravity.log 2>&1
+                fi
+                ;;
+              00:00)
+                pihole flush once quiet >>/var/log/pihole/pihole_flush.log 2>&1
+                ;;
+            esac
+          done
+        ' &
       '';
   };
   unboundAccount = {
@@ -360,10 +383,23 @@ in
                     unbound.podSpec
                     {
                       hostNetwork = true;
-                      # fsGroup applies to all supported volumes in this pod.
+                      # fsGroup applies to all supported volumes in this
+                      # pod. It is Pi-hole's gid: its PVCs and the
+                      # /var/log, /run and /tmp emptyDirs are group-owned
+                      # by it. Unbound keeps working on its volume via
+                      # the supplemental fsGroup membership kubelet
+                      # grants every container in the pod. Always (not
+                      # OnRootMismatch): the PVCs were created under
+                      # uid 1000/fsGroup 10553 and kubelet skips
+                      # re-grouping an already-mounted volume under
+                      # OnRootMismatch, leaving Pi-hole (10555) with
+                      # no write access. Always re-groups and re-modes
+                      # (0664) on every start, so no manual chown
+                      # migration is needed; rolling back to the old
+                      # spec re-groups to 10553 the same way.
                       securityContext = {
-                        fsGroup = unboundAccount.gid;
-                        fsGroupChangePolicy = "OnRootMismatch";
+                        fsGroup = piholeGid;
+                        fsGroupChangePolicy = "Always";
                       };
                       automountServiceAccountToken = false;
                       dnsPolicy = "Default";
@@ -374,17 +410,36 @@ in
                             cpu = "50m";
                             memory = "96Mi";
                           };
-                          securityContext.runAsUser = 0;
-                          securityContext.capabilities.add = [
-                            "CHOWN"
-                            "DAC_OVERRIDE"
-                            "SETUID"
-                            "SETGID"
-                            "SETPCAP"
-                            "NET_BIND_SERVICE"
-                            "NET_RAW"
-                          ]
-                          ++ lib.optional dhcp "NET_ADMIN";
+                          # Root start required on this stack: k3s's
+                          # containerd seeds no ambient capabilities
+                          # for non-root processes (CapAmb stays
+                          # empty), so the launcher's setpriv
+                          # drop+ambient raise for FTL needs a root
+                          # start. FTL and the cron supervisor drop
+                          # to piholeUid immediately; only this setup
+                          # shell is transiently root. With
+                          # allowPrivilegeEscalation=false
+                          # (no_new_privs) that launcher is the only
+                          # privilege path: no setuid/file-cap regain
+                          # is possible afterwards, and ambient caps
+                          # survive exec under no_new_privs.
+                          securityContext = {
+                            runAsUser = 0;
+                            runAsGroup = 0;
+                            allowPrivilegeEscalation = false;
+                            seccompProfile.type = "RuntimeDefault";
+                            # SETUID/SETGID: launcher drop only. The
+                            # rest are FTL's ambient set (see runtime).
+                            capabilities.add = [
+                              "SETUID"
+                              "SETGID"
+                              "NET_BIND_SERVICE"
+                              "NET_RAW"
+                              "NET_ADMIN"
+                              # Lets unprivileged FTL keep misc_nice=-20.
+                              "SYS_NICE"
+                            ];
+                          };
                           readinessProbe.tcpSocket.port = "dns-tcp";
                           env = {
                             TZ.value = "America/New_York";
@@ -429,6 +484,9 @@ in
                           volumeMounts = {
                             "/etc/pihole".name = "pihole-etc";
                             "/etc/dnsmasq.d".name = "dnsmasq";
+                            "/var/log".name = "pihole-log";
+                            "/run".name = "pihole-run";
+                            "/tmp".name = "pihole-tmp";
                           };
                         };
                         unbound = {
@@ -448,6 +506,7 @@ in
                           };
                         };
                         unbound-exporter = {
+                          securityContext.seccompProfile.type = "RuntimeDefault";
                           resources.requests = {
                             cpu = "10m";
                             memory = "32Mi";
@@ -468,6 +527,9 @@ in
                         })
                         // {
                           unbound-conf.configMap.name = "unbound-conf";
+                          pihole-log.emptyDir = { };
+                          pihole-run.emptyDir = { };
+                          pihole-tmp.emptyDir = { };
                         };
                     }
                   ];

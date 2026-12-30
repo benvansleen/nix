@@ -74,9 +74,12 @@ assert lib.assertMsg (
 assert lib.assertMsg (
   ambientCapabilities == [ ]
   || (
-    drop && lib.all (cap: builtins.match "net_(bind_service|raw|admin)" cap != null) ambientCapabilities
+    drop
+    && lib.all (
+      cap: builtins.match "net_(bind_service|raw|admin)|sys_nice" cap != null
+    ) ambientCapabilities
   )
-) "${name}: ambient network capabilities require a runtime user and group";
+) "${name}: ambient capabilities require a runtime user and group";
 pkgs.runCommand "${name}-entrypoint" { } ''
   test -f ${exe}
   test -x ${exe}

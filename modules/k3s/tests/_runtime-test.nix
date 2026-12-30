@@ -91,6 +91,12 @@ assert rejected {
   group = 100;
 };
 assert rejected { ambientCapabilities = [ "net_admin" ]; };
+assert
+  !(rejected {
+    user = 1000;
+    group = 100;
+    ambientCapabilities = [ "sys_nice" ];
+  });
 assert (mk { certificates = true; }).outPath != plain.outPath;
 assert (mk { shell = true; }).outPath != plain.outPath;
 assert (mk { timezones = true; }).outPath != plain.outPath;
