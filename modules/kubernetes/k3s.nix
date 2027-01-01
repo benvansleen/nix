@@ -18,6 +18,9 @@
         monitoring
         nginx
         opencode
+        opencode-preview
+        opencode-browser
+        opencode-dev
         pihole
         searx
         tailscale-operator
@@ -62,10 +65,7 @@
           };
         };
         nginx.enable = false;
-        opencode = {
-          enable = true;
-          homeDir = self.constants.users.ben.home;
-        };
+        opencode.enable = true;
         pihole.enable = true;
         searx.enable = true;
         tailscale-operator.enable = true;

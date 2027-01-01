@@ -1,235 +1,117 @@
-{ self, lib, ... }:
+{
+  lib,
+  k3sRegistry,
+  ...
+}:
 
 let
   namespace = "opencode";
-  # Identity of the account whose files the server operates on,
-  # declared once in modules/flake/constants.nix.
-  user = self.constants.users.ben;
-  # pkgs.opencode is the jailed wrapper (see overlays.jailed); the pod must
-  # run the unjailed binary directly.
-  server = self.lib.mkNixContainer {
-    name = "opencode";
-    runtime = {
-      account = user;
-      certificates = true;
-      timezones = true;
-      fhs =
-        pkgs: with pkgs; [
-          opencode.unjailed
-          fd
-          git
-          nix
-          openssh
-          procps
-          ripgrep
-          util-linux
-          acl
-          attr
-          gmp
-          openssl
-          zlib
-        ];
-    };
-    package = pkgs: pkgs.opencode.unjailed;
-    executable = "opencode";
-  };
-  # A DaemonSet pod cannot be labelled by node, so generate one DaemonSet
-  # per registered host; each is pinned by nodeSelector and labelled by node.
-  nodes =
-    let
-      hosts = builtins.attrValues (
-        lib.filterAttrs (
-          _: host: (host.config.services.k3s.enable or false) && host.config.modules.k3s.workloads ? opencode
-        ) self.nixosConfigurations
-      );
-    in
-    map (host: host.config.networking.hostName) hosts;
 in
 {
   flake.modules = {
-    nixos.k3s =
-      { config, pkgs, ... }:
-      {
-        config = lib.mkIf config.machine.desktop (server.nixosModule { inherit pkgs; });
+    nixos.k3s-opencode = { config, ... }: {
+      options.modules.k3s.opencode.enable =
+        lib.mkEnableOption "node-local OpenCode controller and Kata worker";
+      config = lib.mkIf config.services.k3s.enable {
+        persist.directories = [ "/var/lib/opencode" ];
       };
-
-    nixos.k3s-opencode =
-      { config, lib, ... }:
-      {
-        options.modules.k3s.opencode.enable =
-          lib.mkEnableOption "node-local OpenCode controller and Kata worker";
-        config = lib.mkIf config.services.k3s.enable {
-          persist.directories = [ "/var/lib/opencode" ];
-        };
-      };
-
+    };
     kubernetes.opencode =
       { config, lib, ... }:
       {
         options.modules.opencode = with lib; {
           enable = mkEnableOption "OpenCode server";
-          homeDir = mkOption {
-            type = types.str;
-            description = "Home directory on each node that the server operates on, mounted at the same path.";
+          nodes = mkOption {
+            type = types.listOf types.str;
+            readOnly = true;
+            default = builtins.attrNames (
+              lib.filterAttrs (_: host: host.config.modules.k3s.opencode.enable) k3sRegistry.hosts
+            );
+            description = "Nodes running OpenCode workspaces.";
           };
         };
 
         config =
           let
             cfg = config.modules.opencode;
-            dataClaim = node: "opencode-${node}-data";
-            podLabels = node: {
-              app = "opencode";
-              "opencode.vansleen.dev/node" = node;
+            readRule = group: resources: {
+              apiGroups = [ group ];
+              inherit resources;
+              verbs = [
+                "get"
+                "list"
+                "watch"
+              ];
             };
-            port = 4096;
           in
           lib.mkIf cfg.enable {
-            nixidy.applicationImports = lib.mkIf config.modules.gateway.enable [ ./_generated/traefik.nix ];
-
-            workloadControllers = lib.listToAttrs (
-              map (node: {
-                name = "${namespace}/opencode-${node}";
-                value = {
-                  daemon = true;
-                  containers = [ server.name ];
-                };
-              }) nodes
-            );
-
             applications.opencode = {
               inherit namespace;
               createNamespace = true;
 
               resources = {
-                persistentVolumeClaims = lib.genAttrs (map dataClaim nodes) (_: {
-                  spec = {
-                    accessModes = [ "ReadWriteOnce" ];
-                    storageClassName = "local-persistent";
-                    resources.requests.storage = "10Gi";
-                  };
-                });
-                daemonSets = lib.listToAttrs (
-                  map (node: {
-                    name = "opencode-${node}";
-                    value.spec = {
-                      updateStrategy = {
-                        type = "RollingUpdate";
-                        rollingUpdate.maxUnavailable = 1;
+                # Explicit resource names only: even GET on nodes/proxy would
+                # grant access to the kubelet API.
+                clusterRoles.opencode-reader.rules = [
+                  (readRule "" [
+                    "pods"
+                    "services"
+                    "endpoints"
+                    "events"
+                    "nodes"
+                    "namespaces"
+                    "persistentvolumeclaims"
+                    "persistentvolumes"
+                  ])
+                  {
+                    apiGroups = [ "" ];
+                    resources = [ "pods/log" ];
+                    verbs = [ "get" ];
+                  }
+                  (readRule "apps" [
+                    "deployments"
+                    "daemonsets"
+                    "statefulsets"
+                    "replicasets"
+                  ])
+                  (readRule "batch" [
+                    "jobs"
+                    "cronjobs"
+                  ])
+                  (readRule "discovery.k8s.io" [ "endpointslices" ])
+                  (readRule "events.k8s.io" [ "events" ])
+                  (readRule "metrics.k8s.io" [
+                    "nodes"
+                    "pods"
+                  ])
+                  (readRule "storage.k8s.io" [ "storageclasses" ])
+                  (readRule "networking.k8s.io" [ "networkpolicies" ])
+                  (readRule "gateway.networking.k8s.io" [
+                    "gatewayclasses"
+                    "gateways"
+                    "httproutes"
+                  ])
+                  (readRule "cert-manager.io" [
+                    "certificates"
+                    "issuers"
+                    "clusterissuers"
+                  ])
+                ];
+                # Offline archives. Keep these bound independently of active nodes:
+                # omitting a claim here allows the deployment tool to prune it.
+                persistentVolumeClaims =
+                  lib.genAttrs
+                    [
+                      "opencode-desktop-data"
+                      "opencode-laptop-data"
+                    ]
+                    (_: {
+                      spec = {
+                        accessModes = [ "ReadWriteOnce" ];
+                        storageClassName = "local-persistent";
+                        resources.requests.storage = "10Gi";
                       };
-                      selector.matchLabels = podLabels node;
-                      template = {
-                        metadata.labels = podLabels node;
-                        spec = lib.mkMerge [
-                          (lib.removeAttrs server.podSpec [ "affinity" ])
-                          {
-                            # hostNetwork so the host's own opencode client can
-                            # reach the server at 127.0.0.1:${port} (the jailed
-                            # client shares the host netns). The host firewall
-                            # only trusts tailscale0/lo/flannel.1, which keeps
-                            # ${port} off the LAN.
-                            hostNetwork = true;
-                            securityContext = {
-                              # Keep PVC group access separate from the host's users group.
-                              fsGroup = 10554;
-                              fsGroupChangePolicy = "OnRootMismatch";
-                            };
-                            dnsPolicy = "ClusterFirstWithHostNet";
-                            nodeSelector."kubernetes.io/hostname" = node;
-                            automountServiceAccountToken = false;
-                            containers.opencode = {
-                              securityContext.seccompProfile.type = "RuntimeDefault";
-                              # Register the service under the mounted home for host clients.
-                              args = [
-                                "serve"
-                                "--service"
-                                "--hostname"
-                                "0.0.0.0"
-                                "--port"
-                                "${toString port}"
-                              ];
-                              resources = {
-                                requests = {
-                                  cpu = "100m";
-                                  memory = "384Mi";
-                                };
-                                limits = {
-                                  cpu = "1000m";
-                                  # 4Gi: the agent legitimately runs
-                                  # builds/evals in-pod; 1Gi OOM-killed
-                                  # the container twice during evals.
-                                  memory = "8Gi";
-                                };
-                              };
-                              env = {
-                                HOME.value = cfg.homeDir;
-                                # DB, auth and logs live on the node-local
-                                # volume, not in the host's data dir.
-                                XDG_DATA_HOME.value = "/data";
-                                SHELL.value = "/bin/sh";
-                              };
-                              ports.http.containerPort = port;
-                              readinessProbe.tcpSocket.port = "http";
-                              livenessProbe.tcpSocket.port = "http";
-                              volumeMounts = {
-                                ${cfg.homeDir}.name = "home";
-                                "/data".name = "data";
-                                "/tmp".name = "tmp";
-                              };
-                            };
-                            volumes = {
-                              tmp.emptyDir = { };
-                              home.hostPath = {
-                                path = cfg.homeDir;
-                                type = "Directory";
-                              };
-                              data.persistentVolumeClaim.claimName = dataClaim node;
-                            };
-                          }
-                        ];
-                      };
-                    };
-                  }) nodes
-                );
-
-                services = lib.listToAttrs (
-                  map (node: {
-                    name = "opencode-${node}";
-                    value.spec = {
-                      selector = podLabels node;
-                      ports.http = {
-                        port = 80;
-                        targetPort = "http";
-                      };
-                    };
-                  }) nodes
-                );
-
-                httpRoutes = lib.listToAttrs (
-                  map (node: {
-                    name = "opencode-${node}";
-                    value.spec = lib.mkIf config.modules.gateway.enable {
-                      parentRefs = [
-                        {
-                          name = "public";
-                          namespace = "gateway";
-                          sectionName = "websecure-opencode";
-                        }
-                      ];
-                      hostnames = [ "${node}.opencode.vansleen.dev" ];
-                      rules = [
-                        {
-                          backendRefs = [
-                            {
-                              name = "opencode-${node}";
-                              port = 80;
-                            }
-                          ];
-                        }
-                      ];
-                    };
-                  }) nodes
-                );
+                    });
               };
             };
           };
