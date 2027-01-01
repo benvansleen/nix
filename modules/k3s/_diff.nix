@@ -8,14 +8,38 @@
 
 let
   # kubectl passes two directories of extensionless YAML resources.
+  # Its live copies carry kubectl.kubernetes.io/last-applied-configuration,
+  # whose value embeds the whole object and drowns real changes in noise.
+  # Diff stripped copies; kubectl's own change detection is unaffected.
   yamlDiff = pkgs.writeShellScript "k3s-yaml-diff" ''
     set -eu
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    stripped=()
+    i=0
+    for src in "$@"; do
+      cp -r "$src" "$work/$i"
+      stripped+=("$work/$i")
+      i=$((i + 1))
+    done
+    # find -exec ... \; does not propagate individual failures. kubectl
+    # reserves exit 1 for differences, so report processing failures as 2.
+    ${pkgs.findutils}/bin/find "''${stripped[@]}" -type f -print0 > "$work/files" || exit 2
+    while IFS= read -r -d "" file; do
+      ${lib.getExe pkgs.yq-go} -i '
+        del(.metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"]) |
+        del(.metadata.annotations | select(length == 0))
+      ' "$file" || {
+        echo "Failed to strip annotations from $file" >&2
+        exit 2
+      }
+    done < "$work/files"
     ${lib.getExe pkgs.difftastic} --override '*:yaml' --skip-unchanged \
       --display side-by-side --background dark --color always \
-      --exit-code "$@" || exit "$?"
+      --exit-code "''${stripped[@]}" || exit "$?"
     # Syntax-aware comparison can ignore byte changes. Preserve kubectl's
     # unified diff and exit status when there were no syntactic changes.
-    exec ${pkgs.diffutils}/bin/diff -u -N "$@"
+    ${pkgs.diffutils}/bin/diff -u -N "''${stripped[@]}"
   '';
   # Reuse the pinned nixidy emitter with the server's rendered files and
   # local executables. Only this adapter receives the emitter's "apply" verb.
