@@ -30,7 +30,7 @@ and list, create and delete Ingresses in `opencode-public`. The worker
 does not have those Ingress or browser scaling grants. Never mount the
 controller's identity, API password or state in a worker.
 
-`preview.mjs` asks OpenCode for a mandatory, unsavable permission for
+`preview.ts` asks OpenCode for a mandatory, unsavable permission for
 each public preview. Only Allow once permits creation within five minutes.
 The controller invokes the [preview-publisher CLI](../../packages/preview-publisher/README.md)
 locally. There is no permission proxy. The shared read-only Kata relay
@@ -42,12 +42,13 @@ immediately on revocation; cached routes can serve for up to eight seconds.
 The tool waits out that lease. The relay enforces expiry independently
 of controller availability; controllers clean up Ingresses every 30 seconds.
 
-`package.nix` packages the controller from the locked Node dependencies.
-`server.mjs` starts OpenCode, `workspace.mjs` binds sessions and permission
-inventories to the node, and `ssh.mjs` implements the process spawner.
-`listener.mjs` uses the upstream routes, authentication and ticket handlers
+`package.nix` compiles the TypeScript sources with the pinned Go-based
+`tsc` and packages the controller from the locked Node dependencies.
+`server.ts` starts OpenCode, `workspace.ts` binds sessions and permission
+inventories to the node, and `ssh.ts` implements the process spawner.
+`listener.ts` uses the upstream routes, authentication and ticket handlers
 with local execution disabled. The pinned server launcher lacks an option
-for these service overrides. `policy.mjs` checks the tool inventory before
+for these service overrides. `policy.ts` checks the tool inventory before
 opening the listener. Review that list when updating OpenCode.
 
 Authenticated directory requests share the session workspace. The phone
@@ -58,16 +59,16 @@ checkouts and `~/Code` or its descendants. Moves require a canonical
 destination on the same worker; select the real path for a symlink.
 
 The worker runs the upstream Git plugin for repository metadata, status
-and diffs. `discover.mjs` collects project-root `opencode.json[c]` and
-`.opencode` files at location startup. `project.mjs` imports declarative
+and diffs. `discover.ts` collects project-root `opencode.json[c]` and
+`.opencode` files at location startup. `project.ts` imports declarative
 agent and command fields and embeds Markdown skill bodies. Reload the
 location to pick up changes. Repository permissions, provider settings,
 shell substitutions, MCP launchers and executable plugins are excluded.
 Keep the general controller-side project scanner disabled.
 
 Standalone terminals use the pinned `OPENCODE_NODE_PTY_PATH` backend
-hook. `terminal.mjs` verifies that the SSH backend is active before
-enabling the upstream PTY layer. Only `pty-worker.mjs` opens a native
+hook. `terminal.ts` verifies that the SSH backend is active before
+enabling the upstream PTY layer. Only `pty-worker.ts` opens a native
 terminal. Input and resize messages travel over SSH stdin, and terminal
 output returns over stdout. The reported PID belongs to the SSH client.
 SSH server TTY allocation stays disabled.

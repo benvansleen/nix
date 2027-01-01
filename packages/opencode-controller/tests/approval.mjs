@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { Effect, Fiber } from "effect"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
-import preview from "./preview.mjs"
+import preview from "./preview.js"
 
 // Exercise the production tool with the workspace's real permission service.
 // Replace only Kubernetes operations with a disposable executable.

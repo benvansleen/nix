@@ -3,6 +3,7 @@
   nodejs_26,
   runCommand,
   runtimeShell,
+  typescript,
 }:
 let
   deps = importNpmLock.buildNodeModules {
@@ -15,43 +16,40 @@ let
     };
   };
 in
-runCommand "opencode-controller" { } ''
-  mkdir -p "$out/bin" "$out/lib"
-  ${builtins.concatStringsSep "\n" (
-    map (name: ''cp ${./. + "/${name}.mjs"} "$out/lib/${name}.mjs"'') [
-      "server"
-      "workspace"
-      "ssh"
-      "listener"
-      "policy"
-      "preview"
-      "git"
-      "move"
-      "discover"
-      "project"
-      "terminal"
-      "pty-worker"
-    ]
-  )}
-  ln -s ${deps}/node_modules "$out/lib/node_modules"
-  cat > "$out/bin/opencode-controller" <<EOF
-  #!${runtimeShell}
-  exec ${nodejs_26}/bin/node "$out/lib/server.mjs" "\$@"
-  EOF
-  chmod +x "$out/bin/opencode-controller"
-  cat > "$out/bin/opencode-git" <<EOF
-  #!${runtimeShell}
-  exec ${nodejs_26}/bin/node "$out/lib/git.mjs" "\$@"
-  EOF
-  chmod +x "$out/bin/opencode-git"
-  cat > "$out/bin/opencode-discover" <<EOF
-  #!${runtimeShell}
-  exec ${nodejs_26}/bin/node "$out/lib/discover.mjs" "\$@"
-  EOF
-  chmod +x "$out/bin/opencode-discover"
-  cat > "$out/bin/opencode-pty" <<EOF
-  #!${runtimeShell}
-  exec ${nodejs_26}/bin/node "$out/lib/pty-worker.mjs"
-  EOF
-  chmod +x "$out/bin/opencode-pty"
-''
+runCommand "opencode-controller"
+  {
+    # `typescript` is the Go-based compiler (tsgo) since TS 7.
+    nativeBuildInputs = [ typescript ];
+    meta.mainProgram = "opencode-controller";
+  }
+  ''
+    cp -r ${./.} build
+    chmod -R u+w build
+    cd build
+    ln -s ${deps}/node_modules node_modules
+    tsc -p tsconfig.json
+
+    mkdir -p "$out/bin" "$out/lib"
+    cp dist/*.js "$out/lib/"
+    ln -s ${deps}/node_modules "$out/lib/node_modules"
+    cat > "$out/bin/opencode-controller" <<EOF
+    #!${runtimeShell}
+    exec ${nodejs_26}/bin/node "$out/lib/server.js" "\$@"
+    EOF
+    chmod +x "$out/bin/opencode-controller"
+    cat > "$out/bin/opencode-git" <<EOF
+    #!${runtimeShell}
+    exec ${nodejs_26}/bin/node "$out/lib/git.js" "\$@"
+    EOF
+    chmod +x "$out/bin/opencode-git"
+    cat > "$out/bin/opencode-discover" <<EOF
+    #!${runtimeShell}
+    exec ${nodejs_26}/bin/node "$out/lib/discover.js" "\$@"
+    EOF
+    chmod +x "$out/bin/opencode-discover"
+    cat > "$out/bin/opencode-pty" <<EOF
+    #!${runtimeShell}
+    exec ${nodejs_26}/bin/node "$out/lib/pty-worker.js"
+    EOF
+    chmod +x "$out/bin/opencode-pty"
+  ''

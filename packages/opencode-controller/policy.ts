@@ -3,6 +3,7 @@ import { CodeModeApi } from "@opencode/core/codemode/api"
 import { Plugin } from "@opencode/core/plugin"
 import { Tool } from "@opencode/core/tool"
 import { Effect } from "effect"
+import type { Session } from "@opencode/schema/session"
 
 // Review inventory, not permission grants. Keep exact IDs even for families
 // of tools: a new browser or MCP capability needs review too.
@@ -106,7 +107,10 @@ const reviewed = new Set([
   ].map((name) => `browser_${name}`),
 ])
 
-export function assertToolPolicy(registry, definitions) {
+export function assertToolPolicy(
+  registry: readonly { readonly id: string }[],
+  definitions: readonly { readonly name: string }[],
+) {
   // Permission inventory is visible in Code Mode. Settlement must stay
   // exclusive to authenticated clients even across upstream upgrades.
   if (CodeModeApi.allows("POST", "/api/session/ses_probe/permission/per_probe/reply"))
@@ -124,7 +128,10 @@ export function assertToolPolicy(registry, definitions) {
   }
 }
 
-export const preflight = Effect.fn("Controller.preflight")(function* (location) {
+export const preflight = Effect.fn("Controller.preflight")(function* (location: {
+  readonly directory: string
+  readonly workspaceID?: string
+}) {
   const instances = yield* Instance.Service
   yield* Effect.gen(function* () {
     yield* Plugin.awaitActivation
@@ -138,7 +145,8 @@ export const preflight = Effect.fn("Controller.preflight")(function* (location) 
       "list_previews",
       "unpublish_preview",
     ]) {
-      if (!registry.some((tool) => tool.id === name)) throw new Error(`Missing bridge tool: ${name}`)
+      if (!registry.some((tool) => tool.id === name))
+        throw new Error(`Missing bridge tool: ${name}`)
     }
-  }).pipe(instances.provide({ location }))
+  }).pipe(instances.provide({ location } as unknown as Session.Info))
 })

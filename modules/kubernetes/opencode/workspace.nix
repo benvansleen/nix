@@ -5,6 +5,7 @@
   k3sRegistry,
   ...
 }:
+
 let
   base = "/var/lib/opencode/direct";
   publicKeys =
@@ -204,7 +205,7 @@ let
         export PREVIEW_CLI=${p.local.preview-publisher}/bin/preview-publisher
         export WORKSPACE_GUIDE=${./guide.md}
         export TAILNET_DOMAIN=${lib.escapeShellArg self.constants.tailscale-domain}
-        exec ${p.callPackage ../../../packages/opencode-controller/package.nix { }}/bin/opencode-controller
+        exec ${lib.getExe p.local.opencode-controller}
       '';
   };
   application =

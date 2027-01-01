@@ -1,18 +1,32 @@
 import { execFile } from "node:child_process"
 import { Effect, Schema } from "effect"
+import type { Context } from "@opencode/plugin/effect/plugin"
+import { Tool } from "@opencode/schema/tool"
 
-function run(operation, input = {}) {
-  return new Promise((resolve, reject) => {
-    const child = execFile(process.env.PREVIEW_CLI, [operation], { timeout: 12000 }, (error, stdout) => {
+interface Publication {
+  readonly Name: string
+  readonly Host: string
+  readonly Service: string
+  readonly Port: number
+  readonly Expires: string
+}
+
+function run<T>(operation: string, input: unknown = {}): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const cli = process.env.PREVIEW_CLI
+    if (!cli) return reject(new Error("Preview CLI is not configured"))
+    const child = execFile(cli, [operation], { timeout: 12000 }, (error, stdout) => {
       if (error) return reject(new Error(`Preview ${operation} failed`))
       try {
-        resolve(JSON.parse(stdout))
+        resolve(JSON.parse(stdout) as T)
       } catch (e) {
         reject(e)
       }
     })
-    child.stdin.on("error", reject)
-    child.stdin.end(JSON.stringify(input))
+    const stdin = child.stdin
+    if (!stdin) return reject(new Error("Preview CLI stdin is unavailable"))
+    stdin.on("error", reject)
+    stdin.end(JSON.stringify(input))
   })
 }
 
@@ -22,11 +36,19 @@ export function cleanup() {
   setInterval(reap, 30000).unref()
 }
 
-const invoke = (operation, input) => Effect.tryPromise(() => run(operation, input))
+const invoke = <T>(operation: string, input?: unknown) =>
+  Effect.tryPromise({
+    try: () => run<T>(operation, input),
+    catch: (error) =>
+      new Tool.Error({
+        message: error instanceof Error ? error.message : String(error),
+        error,
+      }),
+  })
 
 export default {
   id: "preview-publisher",
-  effect(ctx) {
+  effect(ctx: Context) {
     return ctx.tool.transform((editor) => {
       editor.add({
         name: "publish_preview",
@@ -38,7 +60,7 @@ export default {
           hours: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 24 })),
         }),
         execute: Effect.fn(function* (input, context) {
-          const approved = yield* invoke("prepare", input)
+          const approved = yield* invoke<Publication>("prepare", input)
           const deadline = Date.now() + 300000
           const prompt = `PUBLIC INTERNET: live opencode-dev/${approved.Service}:${approved.Port} → https://${approved.Host} until ${approved.Expires}. Anyone can access, including future app changes.`
           yield* ctx.permission.assert({
@@ -70,14 +92,16 @@ export default {
       })
       editor.add({
         name: "unpublish_preview",
-        description: "Revoke a Funnel preview by publication name without deleting the application.",
+        description:
+          "Revoke a Funnel preview by publication name without deleting the application.",
         input: Schema.Struct({ name: Schema.String.check(Schema.isPattern(/^oc-[0-9a-f]{24}$/)) }),
         execute: Effect.fn(function* ({ name }) {
           yield* invoke("revoke", { name })
           // A refresh started before deletion can serve for at most eight seconds.
           yield* Effect.sleep(8100)
           return {
-            content: "Relay lease expired. Verify the URL stops serving; DNS cleanup may take longer.",
+            content:
+              "Relay lease expired. Verify the URL stops serving; DNS cleanup may take longer.",
           }
         }),
       })

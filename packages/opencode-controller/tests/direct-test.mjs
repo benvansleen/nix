@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { Effect, Stream } from "effect"
 import { ChildProcess } from "effect/process"
-import { connect } from "./ssh.mjs"
+import { connect } from "./ssh.js"
 
 await Effect.runPromise(
   Effect.scoped(

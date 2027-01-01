@@ -45,7 +45,7 @@ def main(d):
     app = Path(os.environ["CONTROLLER"])
     (d / "node_modules").symlink_to(app / "lib/node_modules")
     for name in ["listener", "move", "policy", "preview", "project", "server", "ssh", "terminal", "workspace"]:
-        src = (app / "lib" / (name + ".mjs")).read_text()
+        src = (app / "lib" / (name + ".js")).read_text()
         # Substitute disposable paths only, never SSH into the real checkout.
         src = src.replace("/usr/bin/opencode-shell", str(d / "test-shell"))
         src = src.replace("/usr/bin/opencode-git", str(app / "bin/opencode-git"))
@@ -58,7 +58,7 @@ def main(d):
                 "if (process.env.TEST_APPROVAL) yield* approval(location)\n"
                 "    const tools = yield* Tool.Service",
             )
-        (d / (name + ".mjs")).write_text(src)
+        (d / (name + ".js")).write_text(src)
     (d / "approval.mjs").write_bytes((HERE / "approval.mjs").read_bytes())
     for name in ["repo", "worker-home", "state"]:
         (d / name).mkdir()
