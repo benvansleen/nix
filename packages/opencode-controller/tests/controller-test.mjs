@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { randomBytes } from "node:crypto"
 import { assertToolPolicy } from "./policy.mjs"
@@ -69,6 +69,8 @@ esac
 )
 mkdirSync(`${dir}/repo/child`, { recursive: true })
 mkdirSync(`${dir}/.config/nvim`, { recursive: true })
+mkdirSync(`${dir}/Code`)
+symlinkSync(`${dir}/worker-home`, `${dir}/Code/escape`)
 execFileSync("git", ["init", "-q", "-b", "workspace-test", `${dir}/repo`])
 writeFileSync(`${dir}/repo/child/file.txt`, "hello\n")
 const password = randomBytes(32).toString("hex")
@@ -128,6 +130,15 @@ for (const restart of [false, true]) {
       await call("session", { location: { directory: "/etc" } }, 400)
       const vim = await call("session", { location: { directory: `${dir}/.config/nvim` } })
       assert.equal(vim.location.directory, `${dir}/.config/nvim`)
+      const sub = await call("session", { parentID: vim.id })
+      for (const directory of ["~/Code/escape", "~/Code/absent", "/tmp"])
+        await call(`session/${vim.id}/move`, { directory }, 400)
+      await call(`session/${vim.id}/move`, { directory: `${dir}/repo` }, 204)
+      for (const moved of [vim, sub]) {
+        const { location } = await call(`session/${moved.id}`)
+        assert.equal(location.directory, `${dir}/repo`)
+        assert.equal(location.workspaceID, vim.location.workspaceID)
+      }
       id = (await call("session", {})).id
       await call(`session/${id}/move`, { directory: "/tmp" }, 400)
       const current = await fetch(url + "location", { headers: { authorization } })

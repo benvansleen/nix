@@ -8,7 +8,7 @@ import { PtyTicket } from "@opencode/core/pty/ticket"
 import { Mcp } from "@opencode/core/mcp/index"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Permission } from "@opencode/core/permission"
-import { SessionMove } from "@opencode/core/session/move"
+import { moves } from "./move.mjs"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { EnvironmentHost } from "@opencode/core/environment/host"
 import { Workspace } from "@opencode/core/workspace"
@@ -19,7 +19,7 @@ import { Vcs } from "@opencode/core/vcs"
 import { WorkspaceConnector } from "@opencode/core/environment/workspace-connector"
 import { connect, probe } from "./ssh.mjs"
 
-export function workspace(node, sshConfig, { root, code, nvim, workerHome }) {
+export function workspace(node, sshConfig, { home, root, code, nvim, workerHome }) {
   // Keep the upstream ID prefix and use the node as the stable suffix.
   const [prefix] = Workspace.ID.create().split("_")
   const workspaceID = Workspace.ID.make(`${prefix}_${node}`)
@@ -181,10 +181,7 @@ export function workspace(node, sshConfig, { root, code, nvim, workerHome }) {
         return service.create({ ...input, location: { directory, workspaceID } })
       },
     })),
-    // Upstream move resolves the destination on the controller.
-    decorate(SessionMove, () => ({
-      move: ({ directory }) => Effect.fail(new SessionMove.DestinationNotFoundError({ directory })),
-    })),
+    moves(sshConfig, home, workspaceID, allowed),
     decorate(SessionTransfer, (service) => ({
       import: (input) => service.import({ ...input, location }),
     })),

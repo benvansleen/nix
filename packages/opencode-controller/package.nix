@@ -26,6 +26,7 @@ runCommand "opencode-controller" { } ''
       "policy"
       "preview"
       "git"
+      "move"
     ]
   )}
   ln -s ${deps}/node_modules "$out/lib/node_modules"
