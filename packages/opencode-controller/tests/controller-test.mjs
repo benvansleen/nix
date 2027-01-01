@@ -68,6 +68,7 @@ esac
   { mode: 0o700 },
 )
 mkdirSync(`${dir}/repo/child`, { recursive: true })
+writeFileSync(`${dir}/repo/child/file.txt`, "hello\n")
 const password = randomBytes(32).toString("hex")
 writeFileSync(`${dir}/password`, password, { mode: 0o600 })
 const authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64")
@@ -133,6 +134,25 @@ for (const restart of [false, true]) {
       assert.equal((await fetch(`${url}fs/list?${childQuery}`, { headers: { authorization } })).status, 200)
       const outsideQuery = new URLSearchParams({ "location[directory]": "/etc" })
       assert.equal((await fetch(`${url}fs/list?${outsideQuery}`, { headers: { authorization } })).status, 503)
+      // `@` file search (fs/find with an explicit directory) delegates too.
+      const findQuery = new URLSearchParams({
+        "location[directory]": `${dir}/repo`,
+        query: "file",
+        type: "file",
+      })
+      const found = await fetch(`${url}fs/find?${findQuery}`, { headers: { authorization } })
+      assert.equal(found.status, 200)
+      const foundBody = await found.json()
+      assert(
+        foundBody.data.some((entry) => entry.path === "child/file.txt"),
+        JSON.stringify(foundBody.data),
+      )
+      const outsideFindQuery = new URLSearchParams({
+        "location[directory]": "/etc",
+        query: "file",
+        type: "file",
+      })
+      assert.equal((await fetch(`${url}fs/find?${outsideFindQuery}`, { headers: { authorization } })).status, 503)
     }
     const session = restart ? (await call("session", { parentID: id })).id : id
     if (restart)

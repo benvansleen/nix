@@ -47,10 +47,13 @@ export function workspace(node, sshConfig) {
     within(dir, code) ||
     root.startsWith(dir + "/") ||
     code.startsWith(dir + "/")
+  const trimmed = (directory) => {
+    const normalized = normalize(directory)
+    return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized
+  }
   const pickerRef = (location) => {
     if (location.workspaceID !== undefined) return undefined
-    const normalized = normalize(location.directory)
-    const directory = normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized
+    const directory = trimmed(location.directory)
     const target = directory === process.cwd() ? browseRoot(root, code) : directory
     return browsable(target) ? Location.Ref.make({ directory: target, workspaceID }) : undefined
   }
@@ -124,27 +127,40 @@ export function workspace(node, sshConfig) {
   )
   // Capture the location at build time: a delegated call still runs in the
   // request context, so re-resolving it per call would recurse forever.
-  const fileSystemLists = FileSystem.node.mapLayer((layer) =>
+  const fileSystemPicker = FileSystem.node.mapLayer((layer) =>
     Layer.effect(
       FileSystem.Service,
       Effect.gen(function* () {
         const service = Context.get(yield* Layer.build(layer), FileSystem.Service)
-        const ref = pickerRef(yield* Location.Service)
+        const location = yield* Location.Service
+        const ref = pickerRef(location)
+        const delegate = (run) =>
+          Effect.gen(function* () {
+            const instances = yield* Instance.Service
+            return yield* FileSystem.Service.pipe(instances.provide({ location: ref }))
+          }).pipe(Effect.flatMap(run))
+        const absolutize = (entry) =>
+          FileSystem.Entry.make({ path: resolve(ref.directory, entry.path), type: entry.type })
         return {
           ...service,
           list(input = {}) {
             if (!ref) return service.list(input)
-            return Effect.gen(function* () {
-              const instances = yield* Instance.Service
-              const delegated = yield* FileSystem.Service.pipe(instances.provide({ location: ref }))
-              const entries = yield* delegated.list(input)
-              // Entries are relative to the delegated location, but the
-              // response wraps them in the request location; absolutize so
-              // clients resolve them correctly against either.
-              return entries.map((entry) =>
-                FileSystem.Entry.make({ path: resolve(ref.directory, entry.path), type: entry.type }),
-              )
-            })
+            // Entries are relative to the delegated location, but the
+            // response wraps them in the request location; absolutize so
+            // clients resolve them correctly against either.
+            return delegate((delegated) => delegated.list(input)).pipe(
+              Effect.map((entries) => entries.map(absolutize)),
+            )
+          },
+          find(input) {
+            if (!ref) return service.find(input)
+            // Find entries stay relative to the requested directory, which
+            // is the delegated one except for the cwd fallback.
+            return delegate((delegated) => delegated.find(input)).pipe(
+              Effect.map((entries) =>
+                ref.directory === trimmed(location.directory) ? entries : entries.map(absolutize),
+              ),
+            )
           },
         }
       }),
@@ -196,7 +212,7 @@ export function workspace(node, sshConfig) {
     decorate(SessionTransfer, (service) => ({
       import: (input) => service.import({ ...input, location }),
     })),
-    FileSystem.node.replace(fileSystemLists),
+    FileSystem.node.replace(fileSystemPicker),
     WorkspaceDriver.node.replace(WorkspaceDriver.registryNode({ kata: provider })),
     Workspace.node.replace(Workspace.configured({ keepWarm: 0, pollInterval: null })),
     EnvironmentHost.node.replace(EnvironmentHost.unavailableLayer),
