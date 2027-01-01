@@ -67,6 +67,7 @@ in
               lib.makeBinPath (
                 with pkgs;
                 [
+                  curl
                   git
                   openssh
                   kubectl
