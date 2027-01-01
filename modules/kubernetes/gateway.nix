@@ -125,6 +125,22 @@
                         "traefik.io/tls-curve-preferences" = lib.concatStringsSep "," pqCurvePreferences;
                       };
                     };
+                    # Sandbox routes from the opencode-dev namespace;
+                    # confined to this hostname by the admission guard
+                    # in opencode-dev.nix.
+                    websecure-opencode-dev = {
+                      port = 8443;
+                      hostname = "*.opencode-dev.${domain}";
+                      protocol = "HTTPS";
+                      namespacePolicy.from = "All";
+                      certificateRefs = [
+                        { name = secretName; }
+                      ];
+                      options = {
+                        "traefik.io/tls-min-version" = minTlsVersion;
+                        "traefik.io/tls-curve-preferences" = lib.concatStringsSep "," pqCurvePreferences;
+                      };
+                    };
                   };
                 };
 
@@ -186,6 +202,7 @@
                 dnsNames = [
                   "*.${domain}"
                   "*.opencode.${domain}"
+                  "*.opencode-dev.${domain}"
                 ];
                 issuerRef = {
                   name = "letsencrypt-cloudflare";
