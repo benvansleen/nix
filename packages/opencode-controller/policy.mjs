@@ -126,11 +126,6 @@ export function assertToolPolicy(registry, definitions) {
 
 export const preflight = Effect.fn("Controller.preflight")(function* (location) {
   const instances = yield* Instance.Service
-  // Provider connection requests use directory-only instances. Their plugins
-  // activate independently of the session workspace, even for the same root.
-  for (const directory of new Set([process.cwd(), location.directory])) {
-    yield* Plugin.awaitActivation.pipe(instances.provide({ location: { directory } }))
-  }
   yield* Effect.gen(function* () {
     yield* Plugin.awaitActivation
     const tools = yield* Tool.Service

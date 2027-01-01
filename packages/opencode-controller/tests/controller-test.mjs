@@ -129,8 +129,8 @@ for (const restart of [false, true]) {
       assert.equal(vim.location.directory, `${dir}/.config/nvim`)
       id = (await call("session", {})).id
       await call(`session/${id}/move`, { directory: "/tmp" }, 400)
-      // Location-less fs/list (the phone folder picker) resolves into the
-      // worker-backed workspace root; an unrelated location stays bare.
+      const current = await fetch(url + "location", { headers: { authorization } })
+      assert.equal((await current.json()).directory, `${dir}/repo`)
       const listed = await fetch(url + "fs/list", { headers: { authorization } })
       assert.equal(listed.status, 200)
       const listedBody = await listed.json()
@@ -141,7 +141,7 @@ for (const restart of [false, true]) {
       const childQuery = new URLSearchParams({ path: `${dir}/repo/child` })
       assert.equal((await fetch(`${url}fs/list?${childQuery}`, { headers: { authorization } })).status, 200)
       const outsideQuery = new URLSearchParams({ "location[directory]": "/etc" })
-      assert.equal((await fetch(`${url}fs/list?${outsideQuery}`, { headers: { authorization } })).status, 503)
+      assert.equal((await fetch(`${url}fs/list?${outsideQuery}`, { headers: { authorization } })).status, 200)
       // `@` file search (fs/find with an explicit directory) delegates too.
       const findQuery = new URLSearchParams({
         "location[directory]": `${dir}/repo`,
@@ -156,11 +156,27 @@ for (const restart of [false, true]) {
         JSON.stringify(foundBody.data),
       )
       const outsideFindQuery = new URLSearchParams({
-        "location[directory]": "/etc",
+        "location[directory]": `${dir}/worker-home`,
         query: "file",
         type: "file",
       })
-      assert.equal((await fetch(`${url}fs/find?${outsideFindQuery}`, { headers: { authorization } })).status, 503)
+      assert.equal((await fetch(`${url}fs/find?${outsideFindQuery}`, { headers: { authorization } })).status, 200)
+      const bytes = Buffer.from([0, 255, 128, 42])
+      const upload = await fetch(url + "experimental/fs/write?path=" + encodeURIComponent(`${dir}/worker-home/photo`), {
+        method: "POST",
+        headers: { authorization, "content-type": "application/octet-stream" },
+        body: bytes,
+      })
+      assert.equal(upload.status, 200)
+      const preview = await fetch(url + "fs/read/photo", {
+        headers: { authorization, "x-opencode-directory": `${dir}/worker-home`, range: "bytes=1-2" },
+      })
+      assert.equal(preview.status, 206)
+      assert.deepEqual(Buffer.from(await preview.arrayBuffer()), bytes.subarray(1, 3))
+      const run = await call("shell", { command: 'echo "$TEST_WORKER_SHELL"; sleep 5' })
+      const query = new URLSearchParams({ "location[directory]": `${dir}/repo/` })
+      assert((await call(`shell?${query}`)).some((item) => item.id === run.id))
+      assert.equal((await fetch(url + `shell/${run.id}`, { method: "DELETE", headers: { authorization } })).status, 204)
     }
     const session = restart ? (await call("session", { parentID: id })).id : id
     if (restart)

@@ -23,7 +23,7 @@ const password = readFileSync(process.env.PASSWORD_FILE, "utf8").trim()
 if (password.length < 32) throw new Error("Expected a random server password")
 const state = process.env.HOME
 const paths = JSON.parse(process.env.WORKSPACE_PATHS)
-const { location, overrides } = workspace(node, ssh, paths)
+const { location, overrides, bindLocations } = workspace(node, ssh, paths)
 
 NodeRuntime.runMain(
   Effect.scoped(
@@ -61,8 +61,9 @@ NodeRuntime.runMain(
         },
         overrides,
         location.workspaceID,
+        paths.home,
         `https://${host}`,
-        preflight(location),
+        bindLocations.pipe(Effect.andThen(preflight(location))),
       )
       cleanup()
       console.log(`OpenCode ready on ${address.port}`)

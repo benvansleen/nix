@@ -35,7 +35,7 @@ function usesRouteCredential(request) {
 }
 
 export const listen = Effect.fn("Kata.listen")(
-  function* (options, overrides, workspaceID, publicURL, preflight) {
+  function* (options, overrides, workspaceID, pickerHome, publicURL, preflight) {
     if (!options.password) throw new Error("Missing server password")
     const host = options.hostname
     const socket = createServer()
@@ -60,6 +60,11 @@ export const listen = Effect.fn("Kata.listen")(
       const request = yield* HttpServerRequest.HttpServerRequest
       if (!usesRouteCredential(request) && !(yield* authorizedRequest(request, auth)))
         return unauthorizedResponse(request)
+      // Start the location-less phone picker above both shared checkouts.
+      if (request.url.split("?", 1)[0] === "/api/fs/list" && !request.headers["x-opencode-directory"]) {
+        const headers = { ...request.headers, "x-opencode-directory": encodeURIComponent(pickerHome) }
+        return yield* routes.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request.modify({ headers })))
+      }
       return yield* routes
     })
     for (const task of [
