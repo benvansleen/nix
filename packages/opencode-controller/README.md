@@ -2,7 +2,7 @@
 
 Each enrolled node uses the NixOS workload registry, Nixidy and
 the k3s deploy tool. Two single-replica `Recreate` Deployments run in
-`opencode-kata-<node>` with the `kata-qemu` runtime. The controller opens SSH channels over a shared
+`opencode-<node>` with the `kata-qemu` runtime. The controller opens SSH channels over a shared
 connection to `worker:2222`. The worker uses `unix:///tmp/identity/nix.sock`.
 For each connection, socat starts an SSH client to the Pod's node IP on
 port 2223. The worker creates result and profile symlinks as `ben`, and
@@ -52,7 +52,7 @@ opening the listener. Review that list when updating OpenCode.
 
 The controller opens
 `/data/opencode/opencode.db` with `XDG_DATA_HOME=/data`. `/data`
-is the `state` subdirectory of `kata-controller-data` in this node's
+is the `state` subdirectory of `controller-data` in this node's
 namespace. The worker home stays at `/var/lib/opencode/direct/home` so Nix
 GC roots resolve on the host. The workspace ID is derived from
 the node name. Keep both stable when changing hostnames. Each node needs
@@ -74,6 +74,14 @@ matches the node and that `state/opencode/opencode.db` is nonempty.
 An empty claim fails closed. Restore the complete state from a verified
 backup before starting a replacement. Keep the claim bound: `Retain`
 alone does not reattach the storage or protect against disk failure.
+
+Desktop and laptop pin their existing PV names in
+`modules/kubernetes/opencode/_lib/resources.nix`. Before deploying a
+namespace change, stop the old writers and rebind the retained PV to the
+new claim from an admin terminal. Verify `Bound`, the original PV name,
+node affinity and claim UID before applying the workload plan. A regular
+apply can prune the old claim; it cannot transfer a binding between
+namespaces. Keep the separate archive claims in `opencode` untouched.
 
 Generate a fresh set for each node. Work outside the shared trees in a private
 temporary directory. Keep the password in your password manager. Never put
@@ -128,7 +136,7 @@ terminal. For example, when enrolling laptop:
 
 ```bash
 node=laptop
-ns=opencode-kata-$node
+ns=opencode-$node
 kubectl -n "$ns" get secret "kata-$node-controller" "kata-$node-worker" -o name
 ```
 
@@ -151,8 +159,8 @@ the worker. Do not relax the socket policy to test it.
 Use the usual k3s deploy plan, diff and apply workflow. Check readiness:
 
 ```bash
-kubectl -n "$ns" rollout status deployment/kata-worker
-kubectl -n "$ns" rollout status deployment/kata-controller
+kubectl -n "$ns" rollout status deployment/worker
+kubectl -n "$ns" rollout status deployment/controller
 kubectl -n "$ns" get httproute workspace -o yaml
 host=$(kubectl -n "$ns" get httproute workspace -o jsonpath='{.spec.hostnames[0]}')
 curl -sS -o /dev/null -w '%{http_code}\n' "https://$host/api/info"
@@ -196,7 +204,7 @@ the password; neither shared project mount includes `/run/secrets`.
    history and host socket activation.
 4. Rotate `kata_<node>_controller_password` in `default.yaml`, update the pin, activate
    the enrolled host and Pi and restart the pipeline. Run
-   `kubectl -n "$ns" rollout restart deployment/kata-controller`.
+   `kubectl -n "$ns" rollout restart deployment/controller`.
    Confirm the old password fails and update
    the phone. For SSH rotation update both the encrypted private key and
    its matching public key in Nix. Deploy the public keys and restart any

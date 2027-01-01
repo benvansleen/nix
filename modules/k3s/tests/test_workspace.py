@@ -12,7 +12,7 @@ class ControllerStorage(unittest.TestCase):
             "volumes": [
                 {
                     "name": "state",
-                    "persistentVolumeClaim": {"claimName": "kata-controller-data"},
+                    "persistentVolumeClaim": {"claimName": "controller-data"},
                 }
             ],
             "containers": [
@@ -33,7 +33,7 @@ class ControllerStorage(unittest.TestCase):
             "spec": {"volumeName": "pv-test"},
         }
         self.pv = {
-            "claimRef": {"uid": "fixture"},
+            "claimRef": {"uid": "fixture", "namespace": "opencode-test", "name": "controller-data"},
             "local": {},
             "storageClassName": "local-persistent",
             "persistentVolumeReclaimPolicy": "Retain",
@@ -75,6 +75,15 @@ class ControllerStorage(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unsafe controller storage"):
             self.verify()
 
+    def test_wrong_namespace_or_claim_name(self):
+        for key in ("namespace", "name"):
+            with self.subTest(key=key):
+                original = self.pv["claimRef"][key]
+                self.pv["claimRef"][key] = "stale"
+                with self.assertRaisesRegex(RuntimeError, "retained"):
+                    self.verify()
+                self.pv["claimRef"][key] = original
+
     def test_wrong_data_root(self):
         self.spec["containers"][0]["env"][1]["value"] = "/tmp"
         with self.assertRaisesRegex(RuntimeError, "unsafe controller storage"):
@@ -86,7 +95,7 @@ class WorkspaceAccess(unittest.TestCase):
         def review(*args, data):
             spec = json.loads(data)["spec"]
             self.assertEqual(
-                spec["user"], f"system:serviceaccount:opencode-kata-test:{role}"
+                spec["user"], f"system:serviceaccount:opencode-test:{role}"
             )
             target = spec["resourceAttributes"]
             namespace = target["namespace"]
@@ -113,7 +122,7 @@ class WorkspaceAccess(unittest.TestCase):
                 }
             )
 
-        verify_access(Mock(k=review), "opencode-kata-test", role, "test")
+        verify_access(Mock(k=review), "opencode-test", role, "test")
 
     def test_split(self):
         self.check("worker")

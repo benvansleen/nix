@@ -12,7 +12,7 @@ let
     map
       (node: {
         kind = "ServiceAccount";
-        namespace = "opencode-kata-${node}";
+        namespace = "opencode-${node}";
         name = "controller";
       })
       (

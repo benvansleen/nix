@@ -57,7 +57,7 @@ let
       ) nodes
     );
   worker = self.lib.mkNixContainer {
-    name = "kata-worker";
+    name = "worker";
     runtime = {
       # The secret-proxy CA certificate is public; baking it into the
       # image lets worker shells trust the MITM listener by default.
@@ -153,7 +153,7 @@ let
       '';
   };
   controller = self.lib.mkNixContainer {
-    name = "kata-controller";
+    name = "controller";
     runtime = {
       configFiles = sshFiles "controller";
       account = account // {
@@ -191,7 +191,7 @@ let
   application =
     node:
     let
-      namespace = "opencode-kata-${node}";
+      namespace = "opencode-${node}";
       workerSubject = {
         kind = "ServiceAccount";
         name = "worker";
@@ -286,7 +286,7 @@ let
             }
           ];
         };
-        "kata-workspace-${node}" = {
+        ${namespace} = {
           inherit namespace;
           createNamespace = true;
           resources = import ./_lib/resources.nix {
@@ -371,6 +371,12 @@ in
         identities = lib.concatMap (node: builtins.attrValues (publicKeys node)) nodes;
       in
       assert lib.assertMsg (lib.allUnique identities) "OpenCode nodes must not share SSH identities";
+      assert lib.assertMsg (
+        lib.intersectLists nodes [
+          "dev"
+          "public"
+        ] == [ ]
+      ) "OpenCode workspace names must not overlap the sandbox or public preview namespace";
       lib.mkMerge (map application nodes);
   };
 }

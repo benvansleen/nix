@@ -5,7 +5,7 @@
   prefix,
 }:
 let
-  namespace = "opencode-kata-${node}";
+  namespace = "opencode-${node}";
   keys = [
     "controller_key"
     "controller_password"

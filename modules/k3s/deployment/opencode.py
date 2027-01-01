@@ -7,8 +7,8 @@ from .kubernetes import Cluster, run
 
 
 def verify_controller_storage(cluster: Cluster, node: str, spec: dict) -> None:
-    ns = f"opencode-kata-{node}"
-    name = "kata-controller-data"
+    ns = f"opencode-{node}"
+    name = "controller-data"
     volumes = {v["name"]: v for v in spec["volumes"]}
     (controller,) = spec["containers"]
     mounts = {m["name"]: m for m in controller["volumeMounts"]}
@@ -38,6 +38,8 @@ def verify_controller_storage(cluster: Cluster, node: str, spec: dict) -> None:
     affinity = pv["nodeAffinity"]["required"]["nodeSelectorTerms"]
     if (
         pv["claimRef"]["uid"] != claim["metadata"]["uid"]
+        or pv["claimRef"]["namespace"] != ns
+        or pv["claimRef"]["name"] != name
         or pv["storageClassName"] != "local-persistent"
         or pv["persistentVolumeReclaimPolicy"] != "Retain"
         or "local" not in pv
@@ -59,7 +61,7 @@ def verify_workspace(cluster: Cluster, node: str) -> None:
     """Check the effective identities without accessing Pod credentials."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", node):
         raise ValueError("invalid workspace node")
-    ns = f"opencode-kata-{node}"
+    ns = f"opencode-{node}"
 
     def get(resource: str) -> dict:
         return json.loads(cluster.k("-n", ns, "get", resource, "-o", "json"))
@@ -68,7 +70,7 @@ def verify_workspace(cluster: Cluster, node: str) -> None:
     if len(policies) != 2:
         raise RuntimeError(f"{ns}: unexpected additive network policies")
     for role, port in (("worker", 2222), ("controller", 4096)):
-        deployment = get(f"deployment/kata-{role}")["spec"]
+        deployment = get(f"deployment/{role}")["spec"]
         template = deployment["template"]
         spec = template["spec"]
         volumes = spec["volumes"]
@@ -86,7 +88,7 @@ def verify_workspace(cluster: Cluster, node: str) -> None:
         paths = {
             p
             for p in hosts.values()
-            if not re.fullmatch(rf"/var/lib/k3s-nix/workloads/kata-{role}/[0-9a-f]+", p)
+            if not re.fullmatch(rf"/var/lib/k3s-nix/workloads/{role}/[0-9a-f]+", p)
         }
         (container,) = spec["containers"]
         store = [

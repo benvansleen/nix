@@ -453,5 +453,5 @@ class Production(Cluster):
     def verify(self, plan: Plan, roles: Participants) -> None:
         verify(self, plan, roles)
         for node in roles:
-            if f"opencode-kata-{node}/kata-controller" in plan.policy:
+            if f"opencode-{node}/controller" in plan.policy:
                 verify_workspace(self, node)

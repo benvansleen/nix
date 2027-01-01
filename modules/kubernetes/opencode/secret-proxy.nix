@@ -91,7 +91,7 @@ in
             builtins.elem "katacontainers.io/kata-runtime=true"
               k3sRegistry.hosts.${node}.config.modules.k3s.nodeLabels
           ) nodes;
-        kataNamespaces = map (node: "opencode-kata-${node}") nodes;
+        workerNamespaces = map (node: "opencode-${node}") nodes;
       in
       {
         config = lib.mkIf config.modules.opencode.enable {
@@ -197,7 +197,7 @@ in
                         {
                           key = "kubernetes.io/metadata.name";
                           operator = "In";
-                          values = kataNamespaces;
+                          values = workerNamespaces;
                         }
                       ];
                       podSelector.matchLabels.app = "worker";
