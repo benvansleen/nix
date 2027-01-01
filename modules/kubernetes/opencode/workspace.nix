@@ -97,6 +97,9 @@ let
           getent
           gh
           git
+          (writeShellScriptBin "opencode-git" ''
+            exec ${p.callPackage ../../../packages/opencode-controller/package.nix { }}/bin/opencode-git "$@"
+          '')
           gmp
           gnugrep
           gnused

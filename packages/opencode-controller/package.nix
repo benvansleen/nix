@@ -25,6 +25,7 @@ runCommand "opencode-controller" { } ''
       "listener"
       "policy"
       "preview"
+      "git"
     ]
   )}
   ln -s ${deps}/node_modules "$out/lib/node_modules"
@@ -33,4 +34,9 @@ runCommand "opencode-controller" { } ''
   exec ${nodejs_26}/bin/node "$out/lib/server.mjs" "\$@"
   EOF
   chmod +x "$out/bin/opencode-controller"
+  cat > "$out/bin/opencode-git" <<EOF
+  #!${runtimeShell}
+  exec ${nodejs_26}/bin/node "$out/lib/git.mjs" "\$@"
+  EOF
+  chmod +x "$out/bin/opencode-git"
 ''

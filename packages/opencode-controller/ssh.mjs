@@ -1,4 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { Effect, PlatformError, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
@@ -8,6 +10,15 @@ function quote(word) {
   assertString(word)
   return "'" + word.replaceAll("'", "'\\''") + "'"
 }
+
+const run = promisify(execFile)
+export const probe = (config, ...argv) =>
+  Effect.tryPromise(async (signal) => {
+    const { stdout } = await run("/usr/bin/ssh", ["-F", config, "worker", argv.map(quote).join(" ")], {
+      signal, timeout: 15000, maxBuffer: 16 * 1024 * 1024, env: {},
+    })
+    return stdout.replace(/\n$/, "")
+  })
 
 export const connect = (config, directory, fail) =>
   Effect.gen(function* () {

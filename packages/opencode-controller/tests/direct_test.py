@@ -48,6 +48,7 @@ def main(d):
         src = (app / "lib" / (name + ".mjs")).read_text()
         # Substitute disposable paths only, never SSH into the real checkout.
         src = src.replace("/usr/bin/opencode-shell", str(d / "test-shell"))
+        src = src.replace("/usr/bin/opencode-git", str(app / "bin/opencode-git"))
         src = src.replace("/tmp/proc-", f"{d}/proc-")
         if name == "policy":
             src = 'import { approval } from "./approval.mjs"\n' + src.replace(

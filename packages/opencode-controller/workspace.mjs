@@ -14,7 +14,10 @@ import { EnvironmentHost } from "@opencode/core/environment/host"
 import { Workspace } from "@opencode/core/workspace"
 import { FileSystem } from "@opencode/core/filesystem"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
-import { connect } from "./ssh.mjs"
+import { Project } from "@opencode/core/project"
+import { Vcs } from "@opencode/core/vcs"
+import { WorkspaceConnector } from "@opencode/core/environment/workspace-connector"
+import { connect, probe } from "./ssh.mjs"
 
 export function workspace(node, sshConfig, { root, code, nvim, workerHome }) {
   // Keep the upstream ID prefix and use the node as the stable suffix.
@@ -92,6 +95,40 @@ export function workspace(node, sshConfig, { root, code, nvim, workerHome }) {
     ),
   )
   const overrides = [
+    // Kata is already provisioned, even between short-lived SSH operations.
+    WorkspaceConnector.node.replace(Workspace.connectorNode.mapLayer((layer) =>
+      Layer.effect(WorkspaceConnector.Service, Effect.gen(function* () {
+        const connector = Context.get(yield* Layer.build(layer), WorkspaceConnector.Service)
+        return { ...connector, connected: (id) => Effect.succeed(id === workspaceID) }
+      })),
+    )),
+    // Upstream remote discovery computes the project ID but omits the Git store.
+    decorate(Project, (projects) => ({
+      resolve: Effect.fn(function* (directory, options) {
+        const project = yield* projects.resolve(directory, options)
+        if (options?.workspaceID !== workspaceID || project.vcs) return project
+        const store = yield* probe(sshConfig, "git", "-C", directory, "rev-parse", "--path-format=absolute", "--git-common-dir")
+          .pipe(Effect.orElseSucceed(() => undefined))
+        return store?.startsWith("/") ? { ...project, vcs: { type: "git", store } } : project
+      }),
+    })),
+    Vcs.node.replace(Vcs.node.mapLayer((layer) =>
+      Layer.effect(Vcs.Service, Effect.gen(function* () {
+        const vcs = Context.get(yield* Layer.build(layer), Vcs.Service)
+        const location = yield* Location.Service
+        if (location.workspaceID === workspaceID && location.vcs?.type === "git") {
+          const remote = (operation) => (input) =>
+            probe(sshConfig, "/usr/bin/opencode-git", operation, JSON.stringify(input)).pipe(
+              Effect.flatMap((json) => Effect.try(() => JSON.parse(json))),
+            )
+          yield* vcs.transform((editor) => editor.add({
+            id: "git", name: "Git", info: remote("info"), branches: remote("branches"),
+            base: remote("base"), status: remote("status"), diff: remote("diff"),
+          }))
+        }
+        return vcs
+      })),
+    )),
     // Upgrade handlers reconstruct the public ref without its workspace.
     decorate(PtyTicket, (tickets) => ({
       consume: (input) => tickets.consume(input.directory ? { ...input, ...bind(input) } : input),

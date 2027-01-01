@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { createInterface } from "node:readline"
@@ -69,6 +69,7 @@ esac
 )
 mkdirSync(`${dir}/repo/child`, { recursive: true })
 mkdirSync(`${dir}/.config/nvim`, { recursive: true })
+execFileSync("git", ["init", "-q", "-b", "workspace-test", `${dir}/repo`])
 writeFileSync(`${dir}/repo/child/file.txt`, "hello\n")
 const password = randomBytes(32).toString("hex")
 writeFileSync(`${dir}/password`, password, { mode: 0o600 })
@@ -131,6 +132,8 @@ for (const restart of [false, true]) {
       await call(`session/${id}/move`, { directory: "/tmp" }, 400)
       const current = await fetch(url + "location", { headers: { authorization } })
       assert.equal((await current.json()).directory, `${dir}/repo`)
+      assert.equal((await call("vcs")).branch.current, "workspace-test")
+      assert((await call("vcs/status")).some((item) => item.file === "child/file.txt"))
       const listed = await fetch(url + "fs/list", { headers: { authorization } })
       assert.equal(listed.status, 200)
       const listedBody = await listed.json()
