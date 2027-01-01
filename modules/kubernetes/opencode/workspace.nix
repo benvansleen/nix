@@ -1,4 +1,5 @@
 {
+  inputs,
   self,
   lib,
   k3sRegistry,
@@ -63,6 +64,13 @@ let
       # Rotating the CA requires recommitting secret-proxy-ca.crt and
       # redeploying the worker (or overriding SSL_CERT_FILE per shell).
       configFiles = (sshFiles "worker") // {
+        # Match Ben's Home Manager identity without mounting host Git credentials.
+        gitconfig = lib.generators.toGitINI {
+          user = {
+            inherit (account) name;
+            inherit (inputs.secrets.personal-info) email;
+          };
+        };
         "secret-proxy/ca.crt" = builtins.readFile ./secret-proxy-ca.crt;
       };
       account = account // {
@@ -105,6 +113,7 @@ let
           direnv
           (writeShellScriptBin "opencode-shell" ''
             export XDG_DATA_HOME="$HOME/.local/share"
+            export GIT_CONFIG_SYSTEM="''${GIT_CONFIG_SYSTEM:-/entrypoint/config/gitconfig}"
             # Brokered credentials by default (secret-proxy in opencode);
             # cluster-internal traffic bypasses the proxy via NO_PROXY.
             # Share a read-only bundle across simultaneous SSH sessions.
