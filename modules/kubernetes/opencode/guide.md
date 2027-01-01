@@ -75,10 +75,10 @@ without another prompt.
 
    ```yaml
    parentRefs:
-     - {name: public, namespace: gateway, sectionName: websecure-opencode-dev}
+     - { name: public, namespace: gateway, sectionName: websecure-opencode-dev }
    hostnames: [RUN.opencode-dev.vansleen.dev]
    rules:
-     - backendRefs: [{name: SERVICE, port: PORT}]
+     - backendRefs: [{ name: SERVICE, port: PORT }]
    ```
 
    Use no filters. Verify `Accepted` and `ResolvedRefs` for the current route
@@ -92,6 +92,7 @@ without another prompt.
    automatically or use another tunnel. Check `list_previews` and verify the
    URL before sharing it with its expiry. Use `unpublish_preview` to revoke
    access before deleting the Service.
+
 6. Leave requested previews running for review and tell Ben the expiry time.
    Otherwise clean up just this run, including after failure: delete its
    HTTPRoute first, then workloads, Services, configuration and PVCs.

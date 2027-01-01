@@ -25,14 +25,14 @@ or bodies.
 
 Environment (with defaults):
 
-| Variable | Default |
-| --- | --- |
-| `SECRET_PROXY_CONFIG` | `/config/config.json` |
-| `SECRET_PROXY_SECRETS` | `/secrets` |
-| `SECRET_PROXY_CA_CERT` | `/secrets/ca.crt` |
-| `SECRET_PROXY_CA_KEY` | `/secrets/ca.key` (EC key) |
-| `BROKER_ADDR` | `:8080` |
-| `MITM_ADDR` | `:8081` |
+| Variable               | Default                    |
+| ---------------------- | -------------------------- |
+| `SECRET_PROXY_CONFIG`  | `/config/config.json`      |
+| `SECRET_PROXY_SECRETS` | `/secrets`                 |
+| `SECRET_PROXY_CA_CERT` | `/secrets/ca.crt`          |
+| `SECRET_PROXY_CA_KEY`  | `/secrets/ca.key` (EC key) |
+| `BROKER_ADDR`          | `:8080`                    |
+| `MITM_ADDR`            | `:8081`                    |
 
 Route JSON (keys are the Go field names): `Name`, `Host`, `Port`,
 `Scheme` (HTTPS only), `Path`, `PathPrefix`, `Method` (`"*"` for any), `Secret`

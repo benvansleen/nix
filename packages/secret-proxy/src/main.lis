@@ -759,7 +759,9 @@ impl Server {
         }
         let _ = body.Close()
         req.ContentLength = data.length() as int64
-        req.Body = if data.is_empty() { None } else {
+        req.Body = if data.is_empty() {
+          None
+        } else {
           Some(io.NopCloser(byteio.NewReader(data)))
         }
       }
@@ -781,9 +783,7 @@ impl Server {
       // bodies) have no transfer encoding and unknown length. Without
       // an explicit chunked TE, Write would emit a close-delimited body
       // while we keep the connection alive, hanging the client.
-      if resp.ContentLength < 0 {
-        resp.TransferEncoding = ["chunked"]
-      }
+      if resp.ContentLength < 0 { resp.TransferEncoding = ["chunked"] }
       if req.Close {
         resp.Close = true
         set_response_header(resp, "Connection", "close")

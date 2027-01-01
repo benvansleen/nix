@@ -123,12 +123,12 @@ In `modules/kubernetes/opencode/_lib/keys.nix`, add an attribute set named after
 the node. Paste one `.pub` line per attribute. Trailing comments are stripped.
 All four keys must be distinct and unique across nodes.
 
-| Nix attribute | Public key | Used by |
-|---|---|---|
-| `controller` | `controller-key.pub` | Worker sshd |
-| `worker` | `worker-key.pub` | Controller SSH client |
-| `workerNix` | `worker-nix-key.pub` | Host Nix sshd |
-| `host` | `host-key.pub` | Worker Nix client |
+| Nix attribute | Public key           | Used by               |
+| ------------- | -------------------- | --------------------- |
+| `controller`  | `controller-key.pub` | Worker sshd           |
+| `worker`      | `worker-key.pub`     | Controller SSH client |
+| `workerNix`   | `worker-nix-key.pub` | Host Nix sshd         |
+| `host`        | `host-key.pub`       | Worker Nix client     |
 
 Add the five entries below to the private secrets repository's encrypted
 `default.yaml`. Every recipient of that file can decrypt all five values.
@@ -136,13 +136,13 @@ Replace `<node>` with the hostname, changing hyphens to underscores.
 Preserve the final newline of each
 OpenSSH private key (YAML literal `|`). Use a single line for the password.
 
-| `default.yaml` key | Input file | Installed on |
-|---|---|---|
-| `kata_<node>_controller_key` | `controller-key` | Pi |
+| `default.yaml` key                | Input file            | Installed on         |
+| --------------------------------- | --------------------- | -------------------- |
+| `kata_<node>_controller_key`      | `controller-key`      | Pi                   |
 | `kata_<node>_controller_password` | `controller-password` | Pi and enrolled node |
-| `kata_<node>_worker_key` | `worker-key` | Pi |
-| `kata_<node>_worker_nix_key` | `worker-nix-key` | Pi |
-| `kata_<node>_host_key` | `host-key` | Enrolled host |
+| `kata_<node>_worker_key`          | `worker-key`          | Pi                   |
+| `kata_<node>_worker_nix_key`      | `worker-nix-key`      | Pi                   |
+| `kata_<node>_host_key`            | `host-key`            | Enrolled host        |
 
 Verify decryption and recipients, remove the temporary plaintext files,
 commit `default.yaml` and update the pinned `secrets` input. A local
