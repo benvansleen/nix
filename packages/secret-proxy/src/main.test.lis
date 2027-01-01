@@ -1,0 +1,49 @@
+import "go:net"
+
+#[test]
+fn safe_path_accepts_plain_paths() {
+  assert safe_path("/repos/octocat/hello", "/repos/octocat/hello")
+  assert safe_path("/", "/")
+}
+
+#[test]
+fn safe_path_rejects_traversal_and_encoded_separators() {
+  assert !safe_path("/../etc/passwd", "/../etc/passwd")
+  assert !safe_path("/a/./b", "/a/./b")
+  assert !safe_path("/a/b", "/a%2fb")
+  assert !safe_path("/a/b", "/a%5Cb")
+  assert !safe_path("relative", "relative")
+  assert !safe_path("", "")
+}
+
+#[test]
+fn host_validation() {
+  assert valid_host("api.github.com")
+  assert valid_host("localhost")
+  assert valid_host("127.0.0.1")
+  assert !valid_host("-bad.example")
+  assert !valid_host("bad..example")
+  assert !valid_host("bad_host.example")
+  assert !valid_host("")
+}
+
+#[test]
+fn name_and_file_validation() {
+  assert valid_name("github-token")
+  assert !valid_name("GitHub")
+  assert !valid_name("-x")
+  assert valid_file("github-token_v2.txt")
+  assert !valid_file("../ca.key")
+  assert !valid_file("a/b")
+  assert !valid_file("..")
+}
+
+#[test]
+fn public_ip_filtering() {
+  assert is_public_ip(net.ParseIP("93.184.216.34"))
+  assert !is_public_ip(net.ParseIP("127.0.0.1"))
+  assert !is_public_ip(net.ParseIP("10.42.0.5"))
+  assert !is_public_ip(net.ParseIP("100.64.1.1"))
+  assert !is_public_ip(net.ParseIP("169.254.169.254"))
+  assert !is_public_ip(net.ParseIP("::1"))
+}

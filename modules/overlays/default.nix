@@ -125,4 +125,13 @@ in
       };
     };
   };
+
+  perSystem =
+    { pkgs, ... }:
+    {
+      packages.secret-proxy = (pkgs.extend self.overlays.lisette).buildLisetteModule {
+        src = ../../packages/secret-proxy;
+        vendorHash = "sha256-JdSGoZQU9AQZ5z23yekVSgyNDniM+1Q+/hZ8dp5Iu2I=";
+      };
+    };
 }

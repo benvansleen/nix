@@ -1,0 +1,1103 @@
+// Secret-injecting credential broker.
+//
+//   - metadata (:8080): health, route summaries and public CA only
+//   - MITM (:8081): CONNECT proxy that intercepts configured HTTPS hosts
+//
+// Routes are operator-defined and destination-bound: clients can never
+// choose an upstream, a secret, or injected header values. Secrets are
+// read from files on every request so rotation needs no restart. Access
+// logs contain only kind, route name, and status.
+
+import "go:bufio"
+import byteio "go:bytes"
+import "go:context"
+import "go:crypto/ecdsa"
+import "go:crypto/elliptic"
+import "go:crypto/rand"
+import "go:crypto/tls"
+import "go:crypto/x509"
+import "go:crypto/x509/pkix"
+import "go:encoding/base64"
+import "go:encoding/json"
+import "go:encoding/pem"
+import "go:errors"
+import "go:fmt"
+import "go:io"
+import "go:math/big"
+import "go:net"
+import "go:net/http"
+import "go:os"
+import "go:os/signal"
+import "go:path/filepath"
+import "go:strconv"
+import "go:strings"
+import "go:syscall"
+import "go:time"
+
+const MAX_BODY_BYTES: int64 = 16777216
+
+// ---------------------------------------------------------------- config
+
+#[json]
+struct RawConfig {
+  #[json("Routes")]
+  routes: Option<mut Slice<RawRoute>>,
+}
+
+#[json]
+struct RawRoute {
+  #[json("Name")]
+  name: Option<string>,
+  #[json("Host")]
+  host: Option<string>,
+  #[json("Port")]
+  port: Option<int>,
+  #[json("Scheme")]
+  scheme: Option<string>,
+  #[json("Path")]
+  path: Option<string>,
+  #[json("PathPrefix")]
+  path_prefix: Option<bool>,
+  #[json("Method")]
+  method: Option<string>,
+  #[json("Secret")]
+  secret: Option<string>,
+  #[json("Header")]
+  header: Option<string>,
+  #[json("Prefix")]
+  prefix: Option<string>,
+  #[json("BasicUsername")]
+  basic_username: Option<string>,
+  #[json("AllowPrivate")]
+  allow_private: Option<bool>,
+}
+
+struct Route {
+  name: string,
+  host: string,
+  port: int,
+  path: string,
+  path_prefix: bool,
+  method: string,
+  secret: string,
+  header: string,
+  prefix: string,
+  basic_username: string,
+  allow_private: bool,
+}
+
+struct Config { routes: Slice<Route> }
+
+impl Route {
+  fn upstream_host(self) -> string {
+    if self.port == 443 {
+      if self.host.contains(":") { f"[{self.host}]" } else { self.host }
+    } else {
+      net.JoinHostPort(self.host, strconv.Itoa(self.port))
+    }
+  }
+
+  fn match_method(self, method: string) -> bool {
+    self.method == "*" || self.method == method
+  }
+
+  fn match_path(self, path: string) -> bool {
+    if self.path_prefix {
+      path.starts_with(self.path)
+    } else {
+      path == self.path
+    }
+  }
+}
+
+fn is_lower_alnum(b: byte) -> bool {
+  (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
+}
+
+fn valid_name(s: string) -> bool {
+  let bytes = s.bytes()
+  if bytes.is_empty() || !is_lower_alnum(bytes[0]) { return false }
+  for b in bytes {
+    if !is_lower_alnum(b) && b != 45 { return false }
+  }
+  true
+}
+
+fn valid_host(s: string) -> bool {
+  let bytes = s.bytes()
+  if bytes.is_empty() || bytes.length() > 253 { return false }
+  if !is_lower_alnum(bytes[0]) || !is_lower_alnum(bytes[bytes.length() - 1]) {
+    return false
+  }
+  if s.contains("..") { return false }
+  let mut prev_was_dot = false
+  for b in bytes {
+    if prev_was_dot && !is_lower_alnum(b) { return false }
+    if !is_lower_alnum(b) && b != 46 && b != 45 { return false }
+    prev_was_dot = b == 46
+  }
+  true
+}
+
+fn valid_file(s: string) -> bool {
+  if s.is_empty() || s == "." || s == ".." { return false }
+  for b in s.bytes() {
+    let ok = is_lower_alnum(b) || (b >= 65 && b <= 90) || b == 46 || b == 95 ||
+    b == 45
+    if !ok { return false }
+  }
+  true
+}
+
+fn valid_header_name(s: string) -> bool {
+  if s.is_empty() { return false }
+  let specials = "!#$%&'*+.^_`|~-".bytes()
+  for b in s.bytes() {
+    if !is_lower_alnum(b) && !(b >= 65 && b <= 90) && !specials.contains(b) {
+      return false
+    }
+  }
+  true
+}
+
+fn valid_method(s: string) -> bool {
+  if s.is_empty() { return false }
+  for b in s.bytes() {
+    if !(b >= 65 && b <= 90) { return false }
+  }
+  true
+}
+
+fn contains_any(s: string, chars: string) -> bool {
+  let needles = chars.bytes()
+  for b in s.bytes() {
+    if needles.contains(b) { return true }
+  }
+  false
+}
+
+// safe_path rejects traversal, encoded separators, and control characters.
+// The escaped argument is the raw on-wire path when available.
+fn safe_path(path: string, escaped: string) -> bool {
+  if path.is_empty() || !path.starts_with("/") { return false }
+  for b in path.bytes() {
+    if b == 0 || b == 13 || b == 10 || b == 92 { return false }
+  }
+  let lower = strings.ToLower(escaped)
+  if lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00") {
+    return false
+  }
+  for segment in path.split("/") {
+    if segment == "." || segment == ".." { return false }
+  }
+  true
+}
+
+fn load_config(path: string) -> Result<Config, error> {
+  let data = os
+    .ReadFile(path)
+    .map_err(|_| errors.New(f"read config {path} failed"))?
+  let mut raw = RawConfig { .. }
+  json.Unmarshal(data, &raw).map_err(|_| errors.New("decode config failed"))?
+
+  let raw_routes = match raw.routes {
+    Some(routes) => routes,
+    None => [],
+  }
+
+  let mut routes: mut Slice<Route> = []
+  let mut names = Map.new<string, bool>()
+  let mut matches = Map.new<string, bool>()
+  for raw_route in raw_routes {
+    let name = strings.ToLower(strings.TrimSpace(raw_route.name.unwrap_or("")))
+    let host = strings.ToLower(strings.TrimSpace(raw_route.host.unwrap_or("")))
+    let host = if host.ends_with(".") {
+      host.substring(0..host.length() - 1)
+    } else {
+      host
+    }
+    let scheme = strings.ToLower(strings.TrimSpace(raw_route.scheme.unwrap_or(
+      "",
+    )))
+    let scheme = if scheme.is_empty() { "https" } else { scheme }
+    let mut port = raw_route.port.unwrap_or(0)
+    if port == 0 { port = 443 }
+    let method = strings.ToUpper(strings.TrimSpace(raw_route.method.unwrap_or(
+      "",
+    )))
+    let method = if method.is_empty() { "GET" } else { method }
+    let path = raw_route.path.unwrap_or("")
+    let path = if path.is_empty() { "/" } else { path }
+    let header = raw_route.header.unwrap_or("")
+    let header = if header.is_empty() { "Authorization" } else { header }
+
+    let route = Route {
+      name,
+      host,
+      port,
+      path,
+      path_prefix: raw_route.path_prefix.unwrap_or(false),
+      method,
+      secret: raw_route.secret.unwrap_or(""),
+      header,
+      prefix: raw_route.prefix.unwrap_or(""),
+      basic_username: raw_route.basic_username.unwrap_or(""),
+      allow_private: raw_route.allow_private.unwrap_or(false),
+    }
+
+    if !valid_name(route.name) {
+      return Err(errors.New(f"route {route.name}: invalid name"))
+    }
+    if names.get(route.name).is_some() {
+      return Err(errors.New(f"duplicate route name {route.name}"))
+    }
+    names[route.name] = true
+    if !valid_host(route.host) {
+      return Err(errors.New(f"route {route.name}: invalid host"))
+    }
+    if scheme != "https" {
+      return Err(errors.New(f"route {route.name}: invalid scheme"))
+    }
+    if route.port < 1 || route.port > 65535 {
+      return Err(errors.New(f"route {route.name}: invalid port"))
+    }
+    if !route.path.starts_with("/") || contains_any(route.path, "?# \t\r\n") || !safe_path(
+      route.path,
+      route.path,
+    ) {
+      return Err(errors.New(f"route {route.name}: invalid path"))
+    }
+    if route.path_prefix && !route.path.ends_with("/") {
+      return Err(errors.New(f"route {route.name}: path prefix must end in /"))
+    }
+    if route.method != "*" && !valid_method(route.method) {
+      return Err(errors.New(f"route {route.name}: invalid method"))
+    }
+    if !valid_file(route.secret) {
+      return Err(errors.New(f"route {route.name}: invalid secret name"))
+    }
+    if !valid_header_name(route.header) {
+      return Err(errors.New(f"route {route.name}: invalid header"))
+    }
+    if contains_any(route.prefix, "\r\n") || contains_any(
+      route.basic_username,
+      ":\r\n",
+    ) {
+      return Err(errors.New(f"route {route.name}: invalid auth formatting"))
+    }
+    if !route.allow_private {
+      let key = f"{route.host}\x00{route.method}\x00{route.path}"
+      if matches.get(key).is_some() {
+        return Err(errors.New(
+          f"route {route.name}: duplicate HTTPS route match",
+        ))
+      }
+      matches[key] = true
+    }
+    routes = routes.append(route)
+  }
+  Ok(Config { routes })
+}
+
+// ------------------------------------------------------------------- CA
+
+struct CertAuthority {
+  cert: mut Ref<x509.Certificate>,
+  signer: mut Ref<ecdsa.PrivateKey>,
+  cert_pem: Slice<byte>,
+}
+
+fn load_ca(cert_file: string, key_file: string) -> Result<CertAuthority, error> {
+  let cert_data = os
+    .ReadFile(cert_file)
+    .map_err(|_| errors.New("read CA certificate failed"))?
+  let key_data = os
+    .ReadFile(key_file)
+    .map_err(|_| errors.New("read CA key failed"))?
+  let pair = tls.X509KeyPair(cert_data, key_data)?
+  if pair.Certificate.is_empty() {
+    return Err(errors.New("CA certificate is empty"))
+  }
+  let cert = x509.ParseCertificate(pair.Certificate[0])?
+  if !cert.IsCA || (cert.KeyUsage & x509.KeyUsageCertSign) == x509.KeyUsage(0) {
+    return Err(errors.New("certificate is not a signing CA"))
+  }
+  let (block, _) = pem.Decode(key_data)
+  let signer = match block {
+    Some(b) => x509.ParseECPrivateKey(b.Bytes)?,
+    None => return Err(errors.New("CA key is not an EC private key")),
+  }
+  Ok(CertAuthority { cert, signer, cert_pem: cert_data })
+}
+
+impl CertAuthority {
+  // certificate returns a short-lived leaf certificate for one host.
+  // Leaf certificates are generated per intercepted connection; the CA
+  // itself is immutable, so no cache or locking is needed.
+  fn certificate(self, host: string) -> Result<tls.Certificate, error> {
+    let key = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)?
+    let mut limit = big.NewInt(1)
+    let one = big.NewInt(1)
+    limit.Lsh(one, 128)
+    let mut serial = rand.Int(rand.Reader, limit)?
+    let now = time.Now()
+    let mut not_after = now.Add(24 * time.Hour)
+    if self.cert.NotAfter.Before(not_after) { not_after = self.cert.NotAfter }
+    if !not_after.After(now.Add(time.Minute)) {
+      return Err(errors.New("CA certificate is expired or too close to expiry"))
+    }
+    let mut tmpl = x509.Certificate {
+      SerialNumber: Some(serial),
+      Subject: pkix.Name { CommonName: host, .. },
+      NotBefore: now.Add(-5 * time.Minute),
+      NotAfter: not_after,
+      KeyUsage: x509.KeyUsageDigitalSignature,
+      ExtKeyUsage: [x509.ExtKeyUsageServerAuth],
+      BasicConstraintsValid: true,
+      PublicKey: 0,
+      ..,
+    }
+    let ip = net.ParseIP(host)
+    let net.IP(ip_bytes) = ip
+    if ip_bytes.length() > 0 {
+      tmpl.IPAddresses = [ip]
+    } else {
+      tmpl.DNSNames = [host]
+    }
+    let der = x509.CreateCertificate(
+      rand.Reader,
+      &tmpl,
+      self.cert,
+      key.Public(),
+      self.signer,
+    )?
+    let mut leaf = x509.ParseCertificate(der)?
+    Ok(
+      tls.Certificate {
+        Certificate: [der],
+        PrivateKey: key,
+        Leaf: Some(leaf),
+        ..,
+      },
+    )
+  }
+}
+
+// -------------------------------------------------------------- dialing
+
+fn new_client(allow_private: bool) -> http.Client {
+  let mut transport = &http.Transport {
+    Proxy: None,
+    DialContext: Some(|ctx, network, addr| dial_upstream(
+      ctx,
+      network,
+      addr,
+      allow_private,
+    )),
+    TLSClientConfig: Some(
+      &tls.Config { MinVersion: tls.VersionTLS12 as uint16, .. },
+    ),
+    ForceAttemptHTTP2: true,
+    TLSHandshakeTimeout: 10 * time.Second,
+    ResponseHeaderTimeout: 30 * time.Second,
+    IdleConnTimeout: 60 * time.Second,
+    MaxIdleConns: 32,
+    ..,
+  }
+  http.Client {
+    Transport: Some(transport),
+    CheckRedirect: Some(|_, _| Err(http.ErrUseLastResponse)),
+    ..,
+  }
+}
+
+fn dial_upstream(
+  ctx: context.Context,
+  network: string,
+  addr: string,
+  allow_private: bool,
+) -> Result<net.Conn, error> {
+  let (host, port) = net.SplitHostPort(addr)?
+  let dialer = net.Dialer {
+    Timeout: 10 * time.Second,
+    KeepAlive: 30 * time.Second,
+    Cancel: Channel.new<()>().split().1,
+    ..,
+  }
+  if allow_private { return dialer.DialContext(ctx, network, addr) }
+  let ips = net.DefaultResolver
+    .LookupIPAddr(ctx, host)
+    .map_err(|_| errors.New("resolve upstream failed"))?
+  for resolved in ips {
+    let ip = resolved.IP
+    if !is_public_ip(ip) { continue }
+    match dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port)) {
+      Ok(conn) => return Ok(conn),
+      Err(_) => (),
+    }
+  }
+  Err(errors.New("no public upstream address"))
+}
+
+fn is_public_ip(ip: net.IP) -> bool {
+  let net.IP(bytes) = ip
+  if bytes.is_empty() || ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
+    return false
+  }
+  let v4 = ip.To4()
+  let net.IP(v4_bytes) = v4
+  if v4_bytes.length() == 4 {
+    // 0.0.0.0/8, carrier-grade NAT 100.64.0.0/10, IETF protocol
+    // assignments, benchmarking ranges, and multicast/reserved space.
+    if v4_bytes[0] == 0 { return false }
+    if v4_bytes[0] == 100 && v4_bytes[1] >= 64 && v4_bytes[1] <= 127 {
+      return false
+    }
+    if v4_bytes[0] == 192 && v4_bytes[1] == 0 && v4_bytes[2] == 0 {
+      return false
+    }
+    if v4_bytes[0] == 198 && (v4_bytes[1] == 18 || v4_bytes[1] == 19) {
+      return false
+    }
+    if v4_bytes[0] >= 224 { return false }
+    return true
+  }
+  ip.IsGlobalUnicast()
+}
+
+// ---------------------------------------------------------------- server
+
+struct Server {
+  cfg: Config,
+  ca: CertAuthority,
+  secrets_dir: string,
+  mitm: Map<string, Slice<Route>>,
+  public_client: http.Client,
+  private_client: http.Client,
+}
+
+fn new_server(cfg: Config, ca: CertAuthority, secrets_dir: string) -> Server {
+  let mut mitm = Map.new<string, Slice<Route>>()
+  for route in cfg.routes {
+    let existing = mitm.get(route.host).unwrap_or([])
+    mitm[route.host] = existing.append(route)
+  }
+  Server {
+    cfg,
+    ca,
+    secrets_dir,
+    mitm,
+    public_client: new_client(false),
+    private_client: new_client(true),
+  }
+}
+
+fn log_access(kind: string, route: string, status: int) {
+  let _ = fmt.Fprintf(
+    os.Stderr,
+    "kind=%s route=%s status=%d\n",
+    kind,
+    route,
+    status,
+  )
+}
+
+#[json]
+struct RouteSummary {
+  #[json("Name")]
+  name: string,
+  #[json("Method")]
+  method: string,
+  #[json("Host")]
+  host: string,
+  #[json("Path")]
+  path: string,
+  #[json("PathPrefix")]
+  path_prefix: bool,
+}
+
+impl Server {
+  fn read_secret(self, name: string) -> Result<string, error> {
+    if !valid_file(name) { return Err(errors.New("invalid secret name")) }
+    let data = os
+      .ReadFile(filepath.Join(self.secrets_dir, name))
+      .map_err(|_| errors.New("secret unavailable"))?
+    let value = strings.TrimSpace(data as string)
+    if value.is_empty() || contains_any(value, "\r\n") {
+      return Err(errors.New("invalid secret value"))
+    }
+    Ok(value)
+  }
+
+  fn inject_header(
+    self,
+    request: mut Ref<http.Request>,
+    route: Route,
+  ) -> Result<(), error> {
+    let secret = self.read_secret(route.secret)?
+    let value = if route.basic_username != "" {
+      let credentials = f"{route.basic_username}:{secret}"
+      f"Basic {base64.StdEncoding.EncodeToString(credentials.bytes())}"
+    } else {
+      f"{route.prefix}{secret}"
+    }
+    if contains_any(value, "\r\n") {
+      return Err(errors.New("invalid injected value"))
+    }
+    let mut header = request.Header.unwrap_or_else(|| http.Header(Map.new()))
+    header.Set(route.header, value)
+    request.Header = Some(header)
+    Ok(())
+  }
+
+  // forward returns Err(status) instead of an error value: callers log
+  // only the status (503 = credential problem, 502 = upstream problem).
+  fn forward(
+    self,
+    ctx: context.Context,
+    method: string,
+    header: Option<mut http.Header>,
+    body: Option<io.Reader>,
+    content_length: int64,
+    raw_query: string,
+    route: Route,
+    path: string,
+  ) -> Result<mut Ref<http.Response>, int> {
+    let mut target = f"https://{route.upstream_host()}{path}"
+    if raw_query != "" { target = f"{target}?{raw_query}" }
+    let mut out = http
+      .NewRequestWithContext(ctx, method, target, body)
+      .map_err(|_| http.StatusBadGateway)?
+    let mut cloned = match header {
+      Some(h) => h.Clone().unwrap_or_else(|| http.Header(Map.new())),
+      None => http.Header(Map.new()),
+    }
+    sanitize_request_headers(cloned, route)
+    out.Header = Some(cloned)
+    out.ContentLength = content_length
+    if let Err(_) = self.inject_header(out, route) {
+      let _ = fmt.Fprintf(os.Stderr, "inject route=%s failed\n", route.name)
+      return Err(http.StatusServiceUnavailable)
+    }
+    let client = if route.allow_private {
+      self.private_client
+    } else {
+      self.public_client
+    }
+    client.Do(out).map_err(|_| http.StatusBadGateway)
+  }
+
+  fn handle_metadata(
+    self,
+    writer: http.ResponseWriter,
+    request: mut Ref<http.Request>,
+  ) {
+    let Some(url) = request.URL else {
+      http.NotFound(writer, request)
+      return
+    }
+    let path = url.Path
+    if path == "/healthz" && request.Method == "GET" {
+      writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
+      let _ = writer.Write("ok\n".bytes())
+      return
+    }
+    if path == "/routes" && request.Method == "GET" {
+      self.handle_route_list(writer)
+      return
+    }
+    if path == "/ca.crt" && request.Method == "GET" {
+      // Public certificate only; distributing it reveals no key material
+      // and lets clients pin the MITM CA without a shared volume.
+      writer.Header().Set("Content-Type", "application/x-pem-file")
+      let _ = writer.Write(self.ca.cert_pem)
+      return
+    }
+    http.NotFound(writer, request)
+  }
+
+  fn handle_route_list(self, writer: http.ResponseWriter) {
+    let mut out: mut Slice<RouteSummary> = []
+    for route in self.cfg.routes {
+      out = out.append(
+        RouteSummary {
+          name: route.name,
+          method: route.method,
+          host: route.host,
+          path: route.path,
+          path_prefix: route.path_prefix,
+        },
+      )
+    }
+    match json.Marshal(out) {
+      Ok(data) => {
+        writer.Header().Set("Content-Type", "application/json")
+        let _ = writer.Write(data)
+      },
+      Err(_) => http.Error(
+        writer,
+        "encoding failed",
+        http.StatusInternalServerError,
+      ),
+    }
+  }
+
+  fn handle_connect(
+    self,
+    writer: http.ResponseWriter,
+    request: mut Ref<http.Request>,
+  ) {
+    if request.Method != http.MethodConnect {
+      http.Error(writer, "CONNECT required", http.StatusMethodNotAllowed)
+      return
+    }
+    let authority = if request.Host != "" {
+      request.Host
+    } else {
+      match request.URL {
+        Some(url) => url.Host,
+        None => "",
+      }
+    }
+    let (raw_host, port) = match net.SplitHostPort(authority) {
+      Ok(pair) => pair,
+      Err(_) => {
+        http.Error(writer, "invalid CONNECT authority", http.StatusBadRequest)
+        return
+      },
+    }
+    if raw_host.is_empty() || port.is_empty() {
+      http.Error(writer, "invalid CONNECT authority", http.StatusBadRequest)
+      return
+    }
+    if port != "443" {
+      http.Error(
+        writer,
+        "only HTTPS on port 443 is proxied",
+        http.StatusForbidden,
+      )
+      return
+    }
+    let host = strings.ToLower(strings.TrimSuffix(raw_host, "."))
+    let rc = http.NewResponseController(writer)
+    match rc.Hijack() {
+      Ok((conn, rw)) => {
+        let _ = conn.SetDeadline(zero<time.Time>())
+        if self.mitm.get(host).is_some() && valid_host(host) {
+          self.intercept_connection(conn, host)
+        } else {
+          self.tunnel_connection(conn, rw, host, port)
+        }
+      },
+      Err(_) => http.Error(
+        writer,
+        "hijacking unsupported",
+        http.StatusInternalServerError,
+      ),
+    }
+  }
+
+  fn intercept_connection(self, conn: net.Conn, host: string) {
+    defer conn.Close()
+    let _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+    let cert = match self.ca.certificate(host) {
+      Ok(c) => c,
+      Err(_) => {
+        return
+      },
+    }
+    let tls_config = &tls.Config {
+      MinVersion: tls.VersionTLS12 as uint16,
+      NextProtos: ["http/1.1"],
+      Certificates: [cert],
+      ..,
+    }
+    let mut tls_conn = tls.Server(conn, tls_config)
+    let (ctx, cancel) = context.WithTimeout(
+      context.Background(),
+      10 * time.Second,
+    )
+    let handshake = tls_conn.HandshakeContext(ctx)
+    cancel()
+    if handshake.is_err() { return }
+    let _ = tls_conn.SetDeadline(zero<time.Time>())
+    let reader = bufio.NewReader(tls_conn)
+    loop {
+      let _ = tls_conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
+      let mut req = match http.ReadRequest(reader) {
+        Ok(r) => r,
+        Err(_) => {
+          return
+        },
+      }
+      // Reject declared oversize bodies before acknowledging Expect.
+      // Close on rejection: unread bytes must never become another request.
+      if req.ContentLength > MAX_BODY_BYTES {
+        let _ = error_response(413, "request too large").Write(tls_conn)
+        return
+      }
+      let expect = match req.Header {
+        Some(h) => h.Get("Expect"),
+        None => "",
+      }
+      if strings.EqualFold(expect, "100-continue") {
+        let _ = io.WriteString(tls_conn, "HTTP/1.1 100 Continue\r\n\r\n")
+      }
+      // Validate the complete body before issuing any authenticated request,
+      // including when chunked framing hides the length.
+      if let Some(body) = req.Body {
+        let data = match io.ReadAll(io.LimitReader(body, MAX_BODY_BYTES + 1)) {
+          Ok(data) => data,
+          _ => {
+            let _ = error_response(400, "invalid body").Write(tls_conn)
+            return
+          },
+        }
+        if data.length() as int64 > MAX_BODY_BYTES {
+          let _ = error_response(413, "request too large").Write(tls_conn)
+          return
+        }
+        let _ = body.Close()
+        req.ContentLength = data.length() as int64
+        req.Body = if data.is_empty() { None } else {
+          Some(io.NopCloser(byteio.NewReader(data)))
+        }
+      }
+      let _ = tls_conn.SetReadDeadline(zero<time.Time>())
+      let (forwarded, status, route_name) = self.handle_mitm_request(req, host)
+      log_access("mitm", route_name, status)
+      let mut resp = match forwarded {
+        Some(r) => r,
+        None => error_response(http.StatusBadGateway, "upstream unavailable"),
+      }
+      if let Some(header) = resp.Header {
+        let mut header = header
+        strip_hop_by_hop(header)
+      }
+      resp.Proto = "HTTP/1.1"
+      resp.ProtoMajor = 1
+      resp.ProtoMinor = 1
+      // Responses received over HTTP/2 (or HTTP/1.0 close-delimited
+      // bodies) have no transfer encoding and unknown length. Without
+      // an explicit chunked TE, Write would emit a close-delimited body
+      // while we keep the connection alive, hanging the client.
+      if resp.ContentLength < 0 {
+        resp.TransferEncoding = ["chunked"]
+      }
+      if req.Close {
+        resp.Close = true
+        set_response_header(resp, "Connection", "close")
+      } else {
+        resp.Close = false
+        delete_response_header(resp, "Connection")
+      }
+      let write_result = resp.Write(tls_conn)
+      if let Some(body) = resp.Body { let _ = body.Close() }
+      if write_result.is_err() || req.Close || resp.Close { return }
+    }
+  }
+
+  fn handle_mitm_request(
+    self,
+    req: mut Ref<http.Request>,
+    host: string,
+  ) -> (Option<mut Ref<http.Response>>, int, string) {
+    let Some(url) = req.URL else {
+      return (
+        Some(error_response(http.StatusBadRequest, "invalid path")),
+        http.StatusBadRequest,
+        "-",
+      )
+    }
+    let path = url.Path
+    if !safe_path(path, url.EscapedPath()) {
+      return (
+        Some(error_response(http.StatusBadRequest, "invalid path")),
+        http.StatusBadRequest,
+        "-",
+      )
+    }
+    if url.Host != "" || url.Scheme != "" {
+      // Origin-form is expected after CONNECT; absolute-form would
+      // bypass the CONNECT authority pinning.
+      return (
+        Some(error_response(http.StatusBadRequest, "origin-form required")),
+        http.StatusBadRequest,
+        "-",
+      )
+    }
+    let candidates = self.mitm.get(host).unwrap_or([])
+    let mut route: Option<Route> = None
+    let mut path_matched = false
+    for candidate in candidates {
+      if !candidate.match_path(path) { continue }
+      path_matched = true
+      if candidate.match_method(req.Method) {
+        route = Some(candidate)
+        break
+      }
+    }
+    let Some(route) = route else {
+      if path_matched {
+        return (
+          Some(error_response(http.StatusMethodNotAllowed, "method not allowed")),
+          http.StatusMethodNotAllowed,
+          "-",
+        )
+      }
+      return (
+        Some(error_response(http.StatusForbidden, "route not allowed")),
+        http.StatusForbidden,
+        "-",
+      )
+    }
+    let body: Option<io.Reader> = match req.Body {
+      Some(b) => Some(b),
+      None => None,
+    }
+    match self.forward(
+      context.Background(),
+      req.Method,
+      req.Header,
+      body,
+      req.ContentLength,
+      url.RawQuery,
+      route,
+      path,
+    ) {
+      Ok(resp) => {
+        let status = resp.StatusCode
+        (Some(resp), status, route.name)
+      },
+      Err(status) => (None, status, route.name),
+    }
+  }
+
+  fn tunnel_connection(
+    self,
+    conn: net.Conn,
+    rw: mut Ref<bufio.ReadWriter>,
+    host: string,
+    port: string,
+  ) {
+    defer conn.Close()
+    let (ctx, cancel) = context.WithTimeout(
+      context.Background(),
+      10 * time.Second,
+    )
+    let upstream_result = dial_upstream(
+      ctx,
+      "tcp",
+      net.JoinHostPort(host, port),
+      false,
+    )
+    cancel()
+    let upstream = match upstream_result {
+      Ok(u) => u,
+      Err(_) => {
+        let _ = io.WriteString(
+          conn,
+          "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        return
+      },
+    }
+    defer upstream.Close()
+    let _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+    task {
+      let _ = io.Copy(upstream, rw)
+      let _ = upstream.Close()
+    }
+    let _ = io.Copy(conn, upstream)
+  }
+}
+
+fn sanitize_request_headers(header: mut http.Header, route: Route) {
+  let mut header = header
+  strip_hop_by_hop(header)
+  for name in [
+    "Authorization",
+    "Cookie",
+    "Proxy-Authorization",
+    "Proxy-Authenticate",
+    "Forwarded",
+    "X-Forwarded-For",
+    "X-Forwarded-Host",
+    "X-Forwarded-Proto",
+  ] {
+    header.Del(name)
+  }
+  header.Del(route.header)
+}
+
+fn strip_hop_by_hop(header: mut http.Header) {
+  let mut header = header
+  for value in header.Values("Connection") {
+    for token in value.split(",") {
+      let name = strings.TrimSpace(token)
+      if !name.is_empty() { header.Del(name) }
+    }
+  }
+  for name in [
+    "Connection",
+    "Proxy-Connection",
+    "Keep-Alive",
+    "Proxy-Authenticate",
+    "Proxy-Authorization",
+    "Te",
+    "Trailer",
+    "Transfer-Encoding",
+    "Upgrade",
+  ] {
+    header.Del(name)
+  }
+}
+
+fn set_response_header(
+  resp: mut Ref<http.Response>,
+  name: string,
+  value: string,
+) {
+  let mut header = resp.Header.unwrap_or_else(|| http.Header(Map.new()))
+  header.Set(name, value)
+  resp.Header = Some(header)
+}
+
+fn delete_response_header(resp: mut Ref<http.Response>, name: string) {
+  match resp.Header {
+    Some(header) => {
+      let mut header = header
+      header.Del(name)
+    },
+    None => (),
+  }
+}
+
+fn error_response(status: int, message: string) -> mut Ref<http.Response> {
+  let body_text = f"{message}\n"
+  let mut headers = Map.new<string, mut Slice<string>>()
+  headers["Content-Type"] = ["text/plain; charset=utf-8"]
+  &http.Response {
+    StatusCode: status,
+    Status: f"{status} {http.StatusText(status)}",
+    Proto: "HTTP/1.1",
+    ProtoMajor: 1,
+    ProtoMinor: 1,
+    Header: Some(http.Header(headers)),
+    Body: Some(io.NopCloser(strings.NewReader(body_text))),
+    ContentLength: body_text.length() as int64,
+    ..,
+  }
+}
+
+// ------------------------------------------------------------------ main
+
+fn env_or(name: string, fallback: string) -> string {
+  match os.LookupEnv(name) {
+    Some(value) if value != "" => value,
+    _ => fallback,
+  }
+}
+
+fn serve(
+  server: Server,
+  broker_addr: string,
+  mitm_addr: string,
+) -> Result<(), error> {
+  let broker_listener = net
+    .Listen("tcp", broker_addr)
+    .map_err(|_| errors.New("listen broker failed"))?
+  let mitm_listener = match net.Listen("tcp", mitm_addr) {
+    Ok(listener) => listener,
+    Err(_) => {
+      let _ = broker_listener.Close()
+      return Err(errors.New("listen mitm failed"))
+    },
+  }
+
+  let server_ref = &server
+  let mut broker = &http.Server {
+    Handler: Some(http.HandlerFunc(|writer, request| {
+      server_ref.handle_metadata(writer, request)
+    })),
+    ReadHeaderTimeout: 10 * time.Second,
+    IdleTimeout: 2 * time.Minute,
+    ..,
+  }
+  let mut mitm = &http.Server {
+    Handler: Some(http.HandlerFunc(|writer, request| {
+      server_ref.handle_connect(writer, request)
+    })),
+    ReadHeaderTimeout: 10 * time.Second,
+    IdleTimeout: 2 * time.Minute,
+    ..,
+  }
+
+  let errors_ch = Channel.buffered<error>(2)
+  task {
+    if let Err(err) = broker.Serve(broker_listener) {
+      let _ = errors_ch.send(err)
+    }
+  }
+  task {
+    if let Err(err) = mitm.Serve(mitm_listener) { let _ = errors_ch.send(err) }
+  }
+
+  let (signal_ctx, stop) = signal.NotifyContext(
+    context.Background(),
+    os.Interrupt,
+    syscall.SIGTERM,
+  )
+  defer stop()
+
+  loop {
+    let received = select {
+      let Some(err) = errors_ch.receive() => Some(err),
+      _ => None,
+    }
+    if let Some(err) = received {
+      let _ = broker.Close()
+      let _ = mitm.Close()
+      if errors.Is(err, http.ErrServerClosed) { return Ok(()) }
+      return Err(err)
+    }
+    if signal_ctx.Err().is_some() {
+      let (shutdown_ctx, cancel) = context.WithTimeout(
+        context.Background(),
+        5 * time.Second,
+      )
+      let _ = broker.Shutdown(shutdown_ctx)
+      let _ = mitm.Shutdown(shutdown_ctx)
+      cancel()
+      return Ok(())
+    }
+    time.Sleep(25 * time.Millisecond)
+  }
+}
+
+fn main() {
+  let cfg = load_config(env_or("SECRET_PROXY_CONFIG", "/config/config.json")).unwrap_or_else(
+    |err| {
+      fmt.Println(f"configuration error: {err}")
+      os.Exit(1)
+    },
+  )
+  let ca = load_ca(
+      env_or("SECRET_PROXY_CA_CERT", "/secrets/ca.crt"),
+      env_or("SECRET_PROXY_CA_KEY", "/secrets/ca.key"),
+    ).unwrap_or_else(
+    |err| {
+      fmt.Println(f"CA error: {err}")
+      os.Exit(1)
+    },
+  )
+  let server = new_server(cfg, ca, env_or("SECRET_PROXY_SECRETS", "/secrets"))
+  if let Err(err) = serve(
+    server,
+    env_or("BROKER_ADDR", ":8080"),
+    env_or("MITM_ADDR", ":8081"),
+  ) {
+    fmt.Println(f"server stopped: {err}")
+    os.Exit(1)
+  }
+}
