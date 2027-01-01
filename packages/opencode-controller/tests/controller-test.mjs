@@ -1,0 +1,139 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
+import { writeFileSync } from "node:fs"
+import { createInterface } from "node:readline"
+import { randomBytes } from "node:crypto"
+import { assertToolPolicy } from "./policy.mjs"
+
+async function clientHandshake(url, auth) {
+  const issue = await fetch(url + "pair", { method: "POST", headers: { authorization: auth } })
+  assert.equal(issue.status, 200)
+  const { code } = await issue.json()
+  const redeem = new URL("/auth/connect/" + encodeURIComponent(code), url)
+  const result = await fetch(redeem)
+  assert.equal(result.status, 200)
+  assert.equal((await fetch(redeem)).status, 401)
+  const { token } = await result.json()
+  const authorization = "Basic " + Buffer.from("opencode:" + token).toString("base64")
+  const info = await fetch(url + "info", { headers: { authorization } })
+  assert.equal(info.status, 200)
+  assert((await info.json()).urls.includes("https://workspace.example.org"))
+
+  const endpoint = url + "experimental/client-mcp"
+  const query = new URLSearchParams({ name: "probe", "location[directory]": "/tmp" })
+  assert.equal((await fetch(`${endpoint}?${query}`)).status, 401)
+  const noTicketHeader = await fetch(`${endpoint}/token?${query}`, {
+    method: "POST",
+    headers: { authorization },
+  })
+  assert.equal(noTicketHeader.status, 403)
+  const response = await fetch(`${endpoint}/token?${query}`, {
+    method: "POST",
+    headers: { authorization, "x-opencode-ticket": "1" },
+  })
+  assert.equal(response.status, 200)
+  query.set("ticket", (await response.json()).data.ticket)
+  const target = new URL(`${endpoint}?${query}`)
+  target.protocol = "ws:"
+  const ws = new WebSocket(target)
+  try {
+    const [message] = await once(ws, "message", { signal: AbortSignal.timeout(5000) })
+    assert.equal(JSON.parse(message.data).method, "initialize")
+    assert.equal((await fetch(`${endpoint}?${query}`)).status, 403)
+  } finally {
+    ws.close()
+  }
+  console.log("PASS paired client, WebSocket initialization and single-use credentials")
+}
+
+const required = ["shell", "read"].map((id) => ({ id }))
+assert.throws(() => assertToolPolicy([], []), /Missing required/)
+assert.throws(() => assertToolPolicy([...required, { id: "browser_unreviewed" }], []), /Unreviewed/)
+assert.throws(() => assertToolPolicy(required, [{ name: "new_direct" }]), /Unreviewed/)
+assertToolPolicy(required, [{ name: "execute" }])
+
+const dir = process.cwd()
+writeFileSync(
+  `${dir}/preview-cli`,
+  `#!/bin/bash
+read -r record || :
+case "$1" in
+  prepare) echo '{"Service":"demo","Port":80,"Host":"demo.example.org","Expires":"soon"}' ;;
+  create) echo "$record" > created; echo null ;;
+  reap) echo null ;;
+  *) exit 1 ;;
+esac
+`,
+  { mode: 0o700 },
+)
+const password = randomBytes(32).toString("hex")
+writeFileSync(`${dir}/password`, password, { mode: 0o600 })
+const authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64")
+let id
+const state = `${dir}/state`
+for (const restart of [false, true]) {
+  const child = spawn(process.execPath, [`${dir}/server.mjs`], {
+    cwd: state,
+    stdio: ["ignore", "pipe", "inherit"],
+    env: {
+      HOME: state,
+      XDG_DATA_HOME: state,
+      PASSWORD_FILE: `${dir}/password`,
+      WORKSPACE_NODE: "test-node",
+      PLAYWRIGHT_BRIDGE: process.env.PLAYWRIGHT_BRIDGE,
+      PREVIEW_CLI: `${dir}/preview-cli`,
+      TEST_APPROVAL: restart ? "" : "1",
+      WORKSPACE_HOST: "workspace.example.org",
+      WORKER_SSH_CONFIG: process.env.WORKER_SSH_CONFIG,
+      POD_IP: "127.0.0.1",
+      PORT: "0",
+    },
+  })
+  const exited = once(child, "exit")
+  try {
+    let url
+    for await (const line of createInterface({ input: child.stdout })) {
+      const match = /^OpenCode ready on (\d+)$/.exec(line)
+      if (match) {
+        url = `http://127.0.0.1:${match[1]}/api/`
+        break
+      }
+    }
+    assert(url, "Controller exited before readiness")
+    async function call(path, body, status = 200) {
+      const response = await fetch(url + path, {
+        method: body ? "POST" : "GET",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10000),
+      })
+      assert.equal(response.status, status, path)
+      if (status === 200) return (await response.json()).data
+    }
+    assert.equal((await fetch(url + "info")).status, 401)
+    if (!restart) {
+      await clientHandshake(url, authorization)
+      await call("session", { location: { directory: "/etc" } }, 400)
+      id = (await call("session", {})).id
+      await call(`session/${id}/move`, { directory: "/tmp" }, 400)
+    }
+    const session = restart ? (await call("session", { parentID: id })).id : id
+    if (restart)
+      assert.equal(
+        (await call(`session/${id}/context`)).at(-1).output.output.trim(),
+        `${dir}/repo\nisolated\nloaded`,
+      )
+    await call(
+      `session/${session}/shell`,
+      { command: 'pwd; test -z "$PASSWORD_FILE" && echo isolated; echo "$TEST_WORKER_SHELL"' },
+      204,
+    )
+    const result = (await call(`session/${session}/context`)).at(-1).output.output.trim()
+    assert.equal(result, `${dir}/repo\nisolated\nloaded`)
+  } finally {
+    child.kill("SIGINT")
+    await exited
+  }
+}
+console.log("PASS auth, pairing, policy, remote sessions, restart and child workspace")
