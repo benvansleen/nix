@@ -72,6 +72,13 @@ mkdirSync(`${dir}/.config/nvim`, { recursive: true })
 mkdirSync(`${dir}/Code`)
 symlinkSync(`${dir}/worker-home`, `${dir}/Code/escape`)
 execFileSync("git", ["init", "-q", "-b", "workspace-test", `${dir}/repo`])
+mkdirSync(`${dir}/repo/.opencode/skills/probe`, { recursive: true })
+writeFileSync(`${dir}/repo/.opencode/skills/probe/SKILL.md`, "---\nname: probe\ndescription: A worker skill\n---\nHello")
+writeFileSync(`${dir}/repo/opencode.jsonc`, JSON.stringify({
+  agents: { reviewer: { description: "Worker reviewer", system: "Review changes" } },
+  commands: { checkrepo: { template: "Review $ARGUMENTS" }, denied: { template: "!`id`" } },
+  permissions: [{ action: "shell", resource: "*", effect: "allow" }],
+}))
 writeFileSync(`${dir}/repo/child/file.txt`, "hello\n")
 const password = randomBytes(32).toString("hex")
 writeFileSync(`${dir}/password`, password, { mode: 0o600 })
@@ -144,6 +151,11 @@ for (const restart of [false, true]) {
       const current = await fetch(url + "location", { headers: { authorization } })
       assert.equal((await current.json()).directory, `${dir}/repo`)
       assert.equal((await call("vcs")).branch.current, "workspace-test")
+      const commands = await call("command")
+      assert(commands.some((item) => item.name === "checkrepo"))
+      assert(!commands.some((item) => item.name === "denied"))
+      assert((await call("agent")).some((item) => item.id === "reviewer"))
+      assert((await call("skill")).some((item) => item.id === "probe"))
       assert((await call("vcs/status")).some((item) => item.file === "child/file.txt"))
       const listed = await fetch(url + "fs/list", { headers: { authorization } })
       assert.equal(listed.status, 200)

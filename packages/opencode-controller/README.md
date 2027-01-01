@@ -50,6 +50,21 @@ with local execution disabled. The pinned server launcher lacks an option
 for these service overrides. `policy.mjs` checks the tool inventory before
 opening the listener. Review that list when updating OpenCode.
 
+Authenticated directory requests share the session workspace. The phone
+picker starts at the configured host home. File access (including absolute
+attachment uploads) is limited by the worker user's Unix permissions.
+Creating and moving sessions is restricted to the two configuration
+checkouts and `~/Code` or its descendants. Moves require a canonical
+destination on the same worker; select the real path for a symlink.
+
+The worker runs the upstream Git plugin for repository metadata, status
+and diffs. `discover.mjs` collects project-root `opencode.json[c]` and
+`.opencode` files at location startup. `project.mjs` imports declarative
+agent and command fields and embeds Markdown skill bodies. Reload the
+location to pick up changes. Repository permissions, provider settings,
+shell substitutions, MCP launchers and executable plugins are excluded.
+Keep the general controller-side project scanner disabled.
+
 The controller opens
 `/data/opencode/opencode.db` with `XDG_DATA_HOME=/data`. `/data`
 is the `state` subdirectory of `controller-data` in this node's

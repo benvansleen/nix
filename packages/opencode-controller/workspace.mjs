@@ -9,6 +9,7 @@ import { Mcp } from "@opencode/core/mcp/index"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Permission } from "@opencode/core/permission"
 import { moves } from "./move.mjs"
+import { projectConfig } from "./project.mjs"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { EnvironmentHost } from "@opencode/core/environment/host"
 import { Workspace } from "@opencode/core/workspace"
@@ -191,5 +192,9 @@ export function workspace(node, sshConfig, { home, root, code, nvim, workerHome 
     CrossSpawnSpawner.node.replace(EnvironmentHost.unavailableSpawnerLayer),
   ]
 
-  return { location, overrides, bindLocations }
+  return {
+    location,
+    overrides: (config) => [...overrides, projectConfig(config, sshConfig, workspaceID, allowed)],
+    bindLocations,
+  }
 }

@@ -100,6 +100,11 @@ let
           (writeShellScriptBin "opencode-git" ''
             exec ${p.callPackage ../../../packages/opencode-controller/package.nix { }}/bin/opencode-git "$@"
           '')
+          (writeShellScriptBin "opencode-discover" ''
+            exec ${
+              p.callPackage ../../../packages/opencode-controller/package.nix { }
+            }/bin/opencode-discover "$@"
+          '')
           gmp
           gnugrep
           gnused

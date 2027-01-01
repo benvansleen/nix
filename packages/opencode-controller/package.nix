@@ -27,6 +27,8 @@ runCommand "opencode-controller" { } ''
       "preview"
       "git"
       "move"
+      "discover"
+      "project"
     ]
   )}
   ln -s ${deps}/node_modules "$out/lib/node_modules"
@@ -40,4 +42,9 @@ runCommand "opencode-controller" { } ''
   exec ${nodejs_26}/bin/node "$out/lib/git.mjs" "\$@"
   EOF
   chmod +x "$out/bin/opencode-git"
+  cat > "$out/bin/opencode-discover" <<EOF
+  #!${runtimeShell}
+  exec ${nodejs_26}/bin/node "$out/lib/discover.mjs" "\$@"
+  EOF
+  chmod +x "$out/bin/opencode-discover"
 ''

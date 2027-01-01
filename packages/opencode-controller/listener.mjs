@@ -1,4 +1,5 @@
 import { createServer } from "node:http"
+import { projectSkills } from "./project.mjs"
 import { NodeHttpServer } from "@effect/platform-node"
 import { Context, Effect, Layer, Option } from "effect"
 import { HttpRouter, HttpServerRequest, UrlParams } from "effect/http"
@@ -41,9 +42,10 @@ export const listen = Effect.fn("Kata.listen")(
     const socket = createServer()
     const urls = () => [publicURL]
     const services = yield* Layer.build(
-      createRoutes(options, urls, overrides).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
+      createRoutes(options, urls, overrides(options.config)).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
     ).pipe(withoutParentSpan)
     yield* Context.get(services, SdkPlugins.Service).register(preview)
+    yield* Context.get(services, SdkPlugins.Service).register(projectSkills)
     yield* Context.get(services, Workspace.Service).create({ id: workspaceID, provider: "kata" })
     yield* preflight.pipe(Effect.provide(services))
 
