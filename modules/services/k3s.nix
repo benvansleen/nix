@@ -179,6 +179,7 @@
                       script =
                         let
                           kubectl = lib.getExe pkgs.kubectl;
+                          namespaces = lib.unique (map (secret: secret.namespace) cfg.secrets);
                           applySecret =
                             secret:
                             let
@@ -187,16 +188,13 @@
                               );
                             in
                             ''
-                              ${kubectl} create namespace ${lib.escapeShellArg secret.namespace} \
-                                --dry-run=client -o yaml | ${kubectl} apply --validate=false -f -
-
                               ${kubectl} -n ${lib.escapeShellArg secret.namespace} create secret generic ${lib.escapeShellArg secret.name} \
                                 ${files} \
                                 --dry-run=client -o yaml | ${kubectl} apply --validate=false -f -
                             '';
                         in
                         /* sh */ ''
-                          set -o pipefail
+                          set -eo pipefail
                           for attempt in $(seq 1 60); do
                             if ${kubectl} get --raw=/readyz >/dev/null; then
                               break
@@ -207,6 +205,16 @@
                             fi
 
                             sleep 2
+                          done
+
+                          # Applying a bare Namespace erases nixidy's prune labels and
+                          # last-applied configuration. Only bootstrap missing ones.
+                          for ns in ${lib.escapeShellArgs namespaces}; do
+                            existing=$(${kubectl} get namespace "$ns" --ignore-not-found -o name)
+                            if [[ -z $existing ]]; then
+                              # A concurrent deploy may have created it since the GET.
+                              ${kubectl} create namespace "$ns" || ${kubectl} get namespace "$ns" -o name
+                            fi
                           done
 
                           ${lib.concatMapStringsSep "\n" applySecret cfg.secrets}
