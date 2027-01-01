@@ -13,6 +13,7 @@
         cert-manager
         descheduler
         gateway
+        kata
         local-storage
         monitoring
         nginx
@@ -41,6 +42,7 @@
         cert-manager.enable = true;
         descheduler.enable = true;
         gateway.enable = true;
+        kata.enable = true;
         monitoring.enable = true;
         monitoring.grafana.dashboards = {
           node-exporter-full = {

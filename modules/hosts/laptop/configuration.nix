@@ -47,6 +47,7 @@
               }
             ];
           };
+          kata.enable = true;
           k3s.nodeLabels = [
             "node.vansleen.dev/tier=performance"
           ];
@@ -59,6 +60,7 @@
             ];
           };
         };
+        boot.kernelModules = [ "kvm_intel" ];
         persist.enable = true;
 
         nix = {

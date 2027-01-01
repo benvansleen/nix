@@ -46,10 +46,13 @@
             "--exit-node=auto:any"
           ];
         };
+        kata.enable = true;
         k3s.nodeLabels = [
           "node.vansleen.dev/tier=performance"
         ];
       };
+      boot.kernelModules = [ "kvm_amd" ];
+
       persist.enable = true;
 
       nix = {
