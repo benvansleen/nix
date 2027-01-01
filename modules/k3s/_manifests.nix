@@ -30,6 +30,7 @@ let
     "core/v1/ReplicationController"
     "core/v1/Secret"
     "core/v1/Service"
+    "core/v1/ServiceAccount"
     "batch/v1/Job"
     "batch/v1/CronJob"
     "networking.k8s.io/v1/Ingress"
@@ -39,6 +40,12 @@ let
     "apps/v1/StatefulSet"
     "core/v1/Namespace"
     "core/v1/PersistentVolume"
+    "rbac.authorization.k8s.io/v1/Role"
+    "rbac.authorization.k8s.io/v1/RoleBinding"
+    "rbac.authorization.k8s.io/v1/ClusterRole"
+    "rbac.authorization.k8s.io/v1/ClusterRoleBinding"
+    "networking.k8s.io/v1/NetworkPolicy"
+    "gateway.networking.k8s.io/v1/HTTPRoute"
   ];
   selector = ''--prune --selector "${emitter.labelPrefix}/manifests=${nixidy.env}"'';
   flags = lib.concatMapStringsSep " " (kind: "--prune-allowlist ${kind}") pruneKinds;
