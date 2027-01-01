@@ -133,5 +133,9 @@ in
         src = ../../packages/secret-proxy;
         vendorHash = "sha256-JdSGoZQU9AQZ5z23yekVSgyNDniM+1Q+/hZ8dp5Iu2I=";
       };
+      packages.preview-publisher = (pkgs.extend self.overlays.lisette).buildLisetteModule {
+        src = ../../packages/preview-publisher;
+        vendorHash = "sha256-JdSGoZQU9AQZ5z23yekVSgyNDniM+1Q+/hZ8dp5Iu2I=";
+      };
     };
 }
