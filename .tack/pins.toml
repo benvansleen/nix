@@ -84,6 +84,11 @@ url = "gh:nix-community/lanzaboote"
 url = "gh:vojtapl/libfprint"
 type = "fetch"
 
+[inputs.lisette]
+url = "gh:ivov/lisette"
+type = "fetch"
+tag = "lisette-v{version}"
+
 [inputs.local-path-provisioner]
 url = "gh:rancher/local-path-provisioner"
 type = "fetch"

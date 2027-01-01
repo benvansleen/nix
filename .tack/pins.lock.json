@@ -18,6 +18,7 @@
     "jail": "git+https://git.sr.ht/~alexdavid/jail.nix",
     "lanzaboote": "github:nix-community/lanzaboote",
     "libfprint": "github:vojtapl/libfprint",
+    "lisette": "github:ivov/lisette",
     "local-path-provisioner": "github:rancher/local-path-provisioner",
     "nix-index-database": "github:nix-community/nix-index-database",
     "nixhelm": "github:farcaller/nixhelm",
@@ -215,6 +216,17 @@
     "narHash": "sha256-Wpc694dAEJ/90JA96GxTF1JeEnt6RXxBapw4CeH+3Mk=",
     "lastModified": 1796847962,
     "public": true
+  },
+  "lisette": {
+    "type": "github",
+    "owner": "ivov",
+    "repo": "lisette",
+    "rev": "c902fdff72b7277b4d255108143ebf185780bd5c",
+    "narHash": "sha256-o3v56fBrHqQcnAGtqWkmdpdPzbMc4E3pVoBhMq/76/w=",
+    "lastModified": 1796493949,
+    "public": true,
+    "tag": "lisette-v0.13.2",
+    "version": "0.13.2"
   },
   "local-path-provisioner": {
     "type": "github",
