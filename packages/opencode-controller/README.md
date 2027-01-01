@@ -14,7 +14,7 @@ sshd runs as `kata-nix`. Its restricted shell serves the read-only
 --stdio`. Worker startup also checks the Unix socket URL and requires
 `trusted: false` before starting sshd.
 
-The worker can change **all** of `~/Code` and `~/.config/nix`, including
+The worker can change **all** of `~/Code`, `~/.config/nix` and `~/.config/nvim`, including
 Git hooks and files a host editor or shell might execute. Review these
 trees for credentials before activation. Both Pods have DNS and public
 HTTPS egress. Each has its own rotating, Pod-bound Kubernetes identity
@@ -186,7 +186,7 @@ the password; neither shared project mount includes `/run/secrets`.
 ## 4. Smoke tests and rotation
 
 1. Add the server on iPhone as `opencode`. Check `hostname; pwd` in
-   `/home/ben/.config/nix` and a repository under `/home/ben/Code`.
+   `~/.config/nix`, `~/.config/nvim` and a repository under `~/Code`.
    Sign in to your provider. With a profile that asks for shell permission,
    request a harmless `pwd` through the model. Reject it, repeat the request
    and choose Allow once. Verify only the approved command returns a path.

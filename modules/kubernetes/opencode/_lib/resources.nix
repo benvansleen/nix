@@ -1,5 +1,5 @@
 {
-  base,
+  paths,
   apiAddress,
   node,
   host,
@@ -14,7 +14,7 @@ let
     desktop = "pvc-df12a97b-8df7-4da4-8a20-8a13585462e5";
     laptop = "pvc-1444c717-0bd2-431d-be0f-f33d44221232";
   };
-  deployment = w: role: paths: env: port: {
+  deployment = w: role: mounts: env: port: {
     spec = {
       replicas = 1;
       strategy.type = "Recreate";
@@ -89,7 +89,7 @@ let
                 inherit path;
                 type = "Directory";
               };
-            }) paths;
+            }) mounts;
             containers.${w.name} = {
               env = env // {
                 WORKSPACE_NODE.value = node;
@@ -101,7 +101,7 @@ let
                   readOnly = true;
                 };
               }
-              // lib.mapAttrs' (name: path: lib.nameValuePair path { inherit name; }) paths;
+              // lib.mapAttrs' (name: path: lib.nameValuePair path { inherit name; }) mounts;
               resources = {
                 requests = {
                   cpu = "100m";
@@ -174,9 +174,9 @@ in
   serviceAccounts.worker.automountServiceAccountToken = false;
   serviceAccounts.controller.automountServiceAccountToken = false;
   deployments.${worker.name} = deployment worker "worker" {
-    home = "${base}/home";
-    code = "/home/ben/Code";
-    config = "/home/ben/.config/nix";
+    home = paths.workerHome;
+    inherit (paths) code nvim;
+    config = paths.root;
   } { NODE_IP.valueFrom.fieldRef.fieldPath = "status.hostIP"; } 2222;
   deployments.${controller.name} = deployment controller "controller" { } {
     HOME.value = "/data";

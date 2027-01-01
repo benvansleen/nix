@@ -22,7 +22,8 @@ if (!host || !/^[a-z0-9.-]+$/.test(host) || !isIPv4(hostname) || hostname === "0
 const password = readFileSync(process.env.PASSWORD_FILE, "utf8").trim()
 if (password.length < 32) throw new Error("Expected a random server password")
 const state = process.env.HOME
-const { location, overrides } = workspace(node, ssh)
+const paths = JSON.parse(process.env.WORKSPACE_PATHS)
+const { location, overrides } = workspace(node, ssh, paths)
 
 NodeRuntime.runMain(
   Effect.scoped(

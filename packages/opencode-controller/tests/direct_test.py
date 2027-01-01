@@ -47,8 +47,6 @@ def main(d):
     for name in ["listener", "policy", "preview", "server", "ssh", "workspace"]:
         src = (app / "lib" / (name + ".mjs")).read_text()
         # Substitute disposable paths only, never SSH into the real checkout.
-        src = src.replace("/home/ben/.config/nix", str(d / "repo"))
-        src = src.replace("/var/lib/opencode/direct/home", str(d / "worker-home"))
         src = src.replace("/usr/bin/opencode-shell", str(d / "test-shell"))
         src = src.replace("/tmp/proc-", f"{d}/proc-")
         if name == "policy":

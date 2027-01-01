@@ -38,6 +38,13 @@ let
     keys;
   secretPrefix = node: "kata_${lib.replaceStrings [ "-" ] [ "_" ] node}_";
   account = self.constants.users.ben;
+  paths = {
+    inherit (account) home;
+    root = "${account.home}/.config/nix";
+    nvim = "${account.home}/.config/nvim";
+    code = "${account.home}/Code";
+    workerHome = "${base}/home";
+  };
   workspaces = lib.filterAttrs (_: host: host.config.modules.k3s.opencode.enable) k3sRegistry.hosts;
   nodes = builtins.attrNames workspaces;
   # One revision per architecture. Each node selects its own public files;
@@ -74,7 +81,7 @@ let
         "secret-proxy/ca.crt" = builtins.readFile ./secret-proxy-ca.crt;
       };
       account = account // {
-        home = "${base}/home";
+        home = paths.workerHome;
       };
       certificates = true;
       timezones = true;
@@ -181,6 +188,7 @@ let
         ${p.bash}/bin/bash ${./scripts/identity.sh} /identity /tmp/identity key
         cd /data
         export WORKER_SSH_CONFIG="/entrypoint/config/$WORKSPACE_NODE/ssh_config"
+        export WORKSPACE_PATHS=${lib.escapeShellArg (builtins.toJSON paths)}
         export PLAYWRIGHT_BRIDGE=${import ./_lib/playwright-bridge.nix { pkgs = p; }}
         export PREVIEW_CLI=${import ./_lib/preview-package.nix p}/bin/preview-publisher
         export WORKSPACE_GUIDE=${./guide.md}
@@ -293,7 +301,7 @@ let
             apiAddress = self.constants.tailscale-dns-ip;
             host = "${node}.opencode.vansleen.dev";
             inherit
-              base
+              paths
               node
               worker
               controller

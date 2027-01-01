@@ -68,6 +68,7 @@ esac
   { mode: 0o700 },
 )
 mkdirSync(`${dir}/repo/child`, { recursive: true })
+mkdirSync(`${dir}/.config/nvim`, { recursive: true })
 writeFileSync(`${dir}/repo/child/file.txt`, "hello\n")
 const password = randomBytes(32).toString("hex")
 writeFileSync(`${dir}/password`, password, { mode: 0o600 })
@@ -83,6 +84,13 @@ for (const restart of [false, true]) {
       XDG_DATA_HOME: state,
       PASSWORD_FILE: `${dir}/password`,
       WORKSPACE_NODE: "test-node",
+      WORKSPACE_PATHS: JSON.stringify({
+        home: dir,
+        root: `${dir}/repo`,
+        nvim: `${dir}/.config/nvim`,
+        code: `${dir}/Code`,
+        workerHome: `${dir}/worker-home`,
+      }),
       PLAYWRIGHT_BRIDGE: process.env.PLAYWRIGHT_BRIDGE,
       PREVIEW_CLI: `${dir}/preview-cli`,
       TEST_APPROVAL: restart ? "" : "1",
@@ -117,6 +125,8 @@ for (const restart of [false, true]) {
     if (!restart) {
       await clientHandshake(url, authorization)
       await call("session", { location: { directory: "/etc" } }, 400)
+      const vim = await call("session", { location: { directory: `${dir}/.config/nvim` } })
+      assert.equal(vim.location.directory, `${dir}/.config/nvim`)
       id = (await call("session", {})).id
       await call(`session/${id}/move`, { directory: "/tmp" }, 400)
       // Location-less fs/list (the phone folder picker) resolves into the
@@ -124,10 +134,8 @@ for (const restart of [false, true]) {
       const listed = await fetch(url + "fs/list", { headers: { authorization } })
       assert.equal(listed.status, 200)
       const listedBody = await listed.json()
-      // The cwd fallback starts at the common ancestor of the substituted
-      // checkout and /home/ben/Code, which is / here, so /home is listed.
       assert(
-        listedBody.data.some((entry) => entry.path === "/home" && entry.type === "directory"),
+        listedBody.data.some((entry) => entry.path === `${dir}/repo` && entry.type === "directory"),
         JSON.stringify(listedBody.data),
       )
       const childQuery = new URLSearchParams({ path: `${dir}/repo/child` })

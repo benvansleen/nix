@@ -15,15 +15,13 @@ import { Instance } from "@opencode/core/instance/service"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { connect } from "./ssh.mjs"
 
-export function workspace(node, sshConfig) {
+export function workspace(node, sshConfig, { root, code, nvim, workerHome }) {
   // Keep the upstream ID prefix and use the node as the stable suffix.
   const [prefix] = Workspace.ID.create().split("_")
   const workspaceID = Workspace.ID.make(`${prefix}_${node}`)
-  const root = "/home/ben/.config/nix"
-  const code = "/home/ben/Code"
   const allowed = (dir) =>
-    dir === root ||
-    (typeof dir === "string" && normalize(dir) === dir && new RegExp(`^${code}(?:/[^/]+)*$`).test(dir))
+    typeof dir === "string" && normalize(dir) === dir &&
+    (dir === root || dir === nvim || dir === code || dir.startsWith(code + "/"))
   // HTTP locations never carry a workspaceID (the public query schema has no
   // such field), so they resolve to the controller's bare local environment,
   // whose filesystem is unavailable. For directory-only locations a picker
@@ -44,6 +42,7 @@ export function workspace(node, sshConfig) {
   const browsable = (dir) =>
     dir === "/" ||
     within(dir, root) ||
+    within(dir, nvim) ||
     within(dir, code) ||
     root.startsWith(dir + "/") ||
     code.startsWith(dir + "/")
@@ -62,7 +61,7 @@ export function workspace(node, sshConfig) {
   const provider = WorkspaceDriver.make({
     options: {
       shell: "/usr/bin/opencode-shell",
-      home: Effect.succeed("/var/lib/opencode/direct/home"),
+      home: Effect.succeed(workerHome),
       rg: Effect.succeed("/usr/bin/rg"),
     },
     create: () => Effect.succeed({ binding: { workspaceID } }),

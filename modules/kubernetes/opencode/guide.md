@@ -5,7 +5,7 @@ OpenCode installations may load the same configuration without these services.
 
 ## Work on the project
 
-- Start in the current checkout. `~/Code` and `~/.config/nix` are writable host
+- Start in the current checkout. `~/Code`, `~/.config/nix` and `~/.config/nvim` are writable host
   directories. Changes there affect Ben's real files. Check `git status` first
   and preserve unrelated work. Use `/tmp` for disposable scratch files.
 - Use the project's checks. For Nix, run `nix eval`, `nix build --no-link` or

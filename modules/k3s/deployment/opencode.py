@@ -1,6 +1,7 @@
 """Post-rollout checks for the OpenCode servers. Never export pod credentials."""
 
 import json
+import os
 import re
 
 from .kubernetes import Cluster, run
@@ -62,6 +63,7 @@ def verify_workspace(cluster: Cluster, node: str) -> None:
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", node):
         raise ValueError("invalid workspace node")
     ns = f"opencode-{node}"
+    home = os.environ["K3S_WORKSPACE_HOME"]
 
     def get(resource: str) -> dict:
         return json.loads(cluster.k("-n", ns, "get", resource, "-o", "json"))
@@ -81,8 +83,9 @@ def verify_workspace(cluster: Cluster, node: str) -> None:
             permitted = set()
         else:
             permitted = {
-                "/home/ben/Code",
-                "/home/ben/.config/nix",
+                f"{home}/Code",
+                f"{home}/.config/nix",
+                f"{home}/.config/nvim",
                 "/var/lib/opencode/direct/home",
             }
         paths = {
