@@ -23,7 +23,8 @@
         esac
         substitute ${pkgs.kata-runtime}/share/defaults/kata-containers/configuration-qemu.toml "$out" \
           --replace-fail 'image = "${images}/kata-containers.img"' 'initrd = "${images}/kata-containers-initrd.img"' \
-          --replace-fail 'disable_guest_seccomp = true' 'disable_guest_seccomp = false'
+          --replace-fail 'disable_guest_seccomp = true' 'disable_guest_seccomp = false' \
+          --replace-fail 'sandbox_cgroup_only = false' 'sandbox_cgroup_only = true'
       '';
       # k3s (containerd v2 / config v3) merges every file in
       # config-v3.toml.d/ into the generated config.toml via the
