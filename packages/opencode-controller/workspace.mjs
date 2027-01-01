@@ -1,4 +1,4 @@
-import { normalize } from "node:path"
+import { normalize, resolve } from "node:path"
 import { Context, Effect, Layer } from "effect"
 import { WorkspaceDriver } from "@opencode/sdk/effect"
 import { Session } from "@opencode/core/session"
@@ -10,6 +10,8 @@ import { SessionMove } from "@opencode/core/session/move"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { EnvironmentHost } from "@opencode/core/environment/host"
 import { Workspace } from "@opencode/core/workspace"
+import { FileSystem } from "@opencode/core/filesystem"
+import { Instance } from "@opencode/core/instance/service"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { connect } from "./ssh.mjs"
 
@@ -18,9 +20,40 @@ export function workspace(node, sshConfig) {
   const [prefix] = Workspace.ID.create().split("_")
   const workspaceID = Workspace.ID.make(`${prefix}_${node}`)
   const root = "/home/ben/.config/nix"
+  const code = "/home/ben/Code"
   const allowed = (dir) =>
     dir === root ||
-    (typeof dir === "string" && normalize(dir) === dir && /^\/home\/ben\/Code(?:\/[^/]+)*$/.test(dir))
+    (typeof dir === "string" && normalize(dir) === dir && new RegExp(`^${code}(?:/[^/]+)*$`).test(dir))
+  // HTTP locations never carry a workspaceID (the public query schema has no
+  // such field), so they resolve to the controller's bare local environment,
+  // whose filesystem is unavailable. For directory-only locations a picker
+  // can reach (the cwd fallback, the allowed trees, and navigation
+  // ancestors), delegate listing to this workspace's worker-backed
+  // environment. Reads stay confined upstream and allowed() still gates
+  // session creation. The cwd fallback starts at the common ancestor of the
+  // checkout and Code, so both trees are on the picker's first page.
+  const browseRoot = (first, second) => {
+    const shared = []
+    const left = first.split("/")
+    const right = second.split("/")
+    for (let index = 0; index < Math.min(left.length, right.length) && left[index] === right[index]; index++)
+      shared.push(left[index])
+    return shared.join("/") || "/"
+  }
+  const within = (dir, base) => dir === base || dir.startsWith(base + "/")
+  const browsable = (dir) =>
+    dir === "/" ||
+    within(dir, root) ||
+    within(dir, code) ||
+    root.startsWith(dir + "/") ||
+    code.startsWith(dir + "/")
+  const pickerRef = (location) => {
+    if (location.workspaceID !== undefined) return undefined
+    const normalized = normalize(location.directory)
+    const directory = normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized
+    const target = directory === process.cwd() ? browseRoot(root, code) : directory
+    return browsable(target) ? Location.Ref.make({ directory: target, workspaceID }) : undefined
+  }
   const location = { directory: root, workspaceID }
   const fail = () => new WorkspaceDriver.Error({ message: "Kata worker unavailable" })
   const provider = WorkspaceDriver.make({
@@ -89,6 +122,34 @@ export function workspace(node, sshConfig) {
       }),
     ),
   )
+  // Capture the location at build time: a delegated call still runs in the
+  // request context, so re-resolving it per call would recurse forever.
+  const fileSystemLists = FileSystem.node.mapLayer((layer) =>
+    Layer.effect(
+      FileSystem.Service,
+      Effect.gen(function* () {
+        const service = Context.get(yield* Layer.build(layer), FileSystem.Service)
+        const ref = pickerRef(yield* Location.Service)
+        return {
+          ...service,
+          list(input = {}) {
+            if (!ref) return service.list(input)
+            return Effect.gen(function* () {
+              const instances = yield* Instance.Service
+              const delegated = yield* FileSystem.Service.pipe(instances.provide({ location: ref }))
+              const entries = yield* delegated.list(input)
+              // Entries are relative to the delegated location, but the
+              // response wraps them in the request location; absolutize so
+              // clients resolve them correctly against either.
+              return entries.map((entry) =>
+                FileSystem.Entry.make({ path: resolve(ref.directory, entry.path), type: entry.type }),
+              )
+            })
+          },
+        }
+      }),
+    ),
+  )
   const overrides = [
     // Attach only the packaged bridge to the workspace's MCP registry.
     // The worker never gets the controller's browser-scale identity.
@@ -135,6 +196,7 @@ export function workspace(node, sshConfig) {
     decorate(SessionTransfer, (service) => ({
       import: (input) => service.import({ ...input, location }),
     })),
+    FileSystem.node.replace(fileSystemLists),
     WorkspaceDriver.node.replace(WorkspaceDriver.registryNode({ kata: provider })),
     Workspace.node.replace(Workspace.configured({ keepWarm: 0, pollInterval: null })),
     EnvironmentHost.node.replace(EnvironmentHost.unavailableLayer),

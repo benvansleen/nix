@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { randomBytes } from "node:crypto"
 import { assertToolPolicy } from "./policy.mjs"
@@ -67,6 +67,7 @@ esac
 `,
   { mode: 0o700 },
 )
+mkdirSync(`${dir}/repo/child`, { recursive: true })
 const password = randomBytes(32).toString("hex")
 writeFileSync(`${dir}/password`, password, { mode: 0o600 })
 const authorization = "Basic " + Buffer.from("opencode:" + password).toString("base64")
@@ -117,6 +118,21 @@ for (const restart of [false, true]) {
       await call("session", { location: { directory: "/etc" } }, 400)
       id = (await call("session", {})).id
       await call(`session/${id}/move`, { directory: "/tmp" }, 400)
+      // Location-less fs/list (the phone folder picker) resolves into the
+      // worker-backed workspace root; an unrelated location stays bare.
+      const listed = await fetch(url + "fs/list", { headers: { authorization } })
+      assert.equal(listed.status, 200)
+      const listedBody = await listed.json()
+      // The cwd fallback starts at the common ancestor of the substituted
+      // checkout and /home/ben/Code, which is / here, so /home is listed.
+      assert(
+        listedBody.data.some((entry) => entry.path === "/home" && entry.type === "directory"),
+        JSON.stringify(listedBody.data),
+      )
+      const childQuery = new URLSearchParams({ path: `${dir}/repo/child` })
+      assert.equal((await fetch(`${url}fs/list?${childQuery}`, { headers: { authorization } })).status, 200)
+      const outsideQuery = new URLSearchParams({ "location[directory]": "/etc" })
+      assert.equal((await fetch(`${url}fs/list?${outsideQuery}`, { headers: { authorization } })).status, 503)
     }
     const session = restart ? (await call("session", { parentID: id })).id : id
     if (restart)
