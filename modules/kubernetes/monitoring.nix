@@ -255,7 +255,6 @@ in
                           "--storage.tsdb.path=/prometheus"
                           "--storage.tsdb.retention.time=48h"
                           "--storage.tsdb.retention.size=3GB"
-                          "--web.enable-lifecycle"
                         ];
                         ports.http.containerPort = 9090;
                         volumeMounts = {
