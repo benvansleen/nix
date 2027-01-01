@@ -17,10 +17,23 @@
   shell ? false,
   certificates ? false,
   timezones ? false,
+  configFiles ? { },
 }:
 let
   inherit (pkgs) lib;
   exe = lib.escapeShellArg entrypoint;
+  # Keep strict ownership checks inside the read-only entrypoint mount.
+  installConfig = lib.concatStrings (
+    lib.mapAttrsToList (
+      relative: text:
+      assert lib.all (part: builtins.match "[a-zA-Z0-9_-][a-zA-Z0-9_.-]*" part != null) (
+        lib.splitString "/" relative
+      );
+      ''
+        install -Dm444 ${pkgs.writeText "runtime-config" text} "$out/config/${relative}"
+      ''
+    ) configFiles
+  );
   validId = id: builtins.isInt id && id > 0 && id < 4294967295;
   drop = user != null;
   identity = if drop then setupAccount else account;
@@ -84,7 +97,7 @@ pkgs.runCommand "${name}-entrypoint" { } ''
   test -f ${exe}
   test -x ${exe}
   mkdir "$out"
-  ln -s ${launcher} "$out/run"
+  ${installConfig}ln -s ${launcher} "$out/run"
   ${lib.optionalString (identity != null) (
     let
       account = identity;
