@@ -56,6 +56,8 @@ in
     nixos.k3s-opencode =
       { config, lib, ... }:
       {
+        options.modules.k3s.opencode.enable =
+          lib.mkEnableOption "node-local OpenCode controller and Kata worker";
         config = lib.mkIf config.services.k3s.enable {
           persist.directories = [ "/var/lib/opencode" ];
         };
