@@ -32,7 +32,7 @@ controller's identity, API password or state in a worker.
 
 `preview.mjs` asks OpenCode for a mandatory, unsavable permission for
 each public preview. Only Allow once permits creation within five minutes.
-The controller invokes the [Go CLI](../../preview-publisher/README.md)
+The controller invokes the [preview-publisher CLI](../../packages/preview-publisher/README.md)
 locally. There is no permission proxy. The shared read-only Kata relay
 serves HTTP through Tailscale Funnel (`tag:opencode-funnel`). The limit
 is three Ingresses across both nodes. A grant covers live app changes

@@ -201,7 +201,7 @@ let
         export WORKER_SSH_CONFIG="/entrypoint/config/$WORKSPACE_NODE/ssh_config"
         export WORKSPACE_PATHS=${lib.escapeShellArg (builtins.toJSON paths)}
         export PLAYWRIGHT_BRIDGE=${import ./_lib/playwright-bridge.nix { pkgs = p; }}
-        export PREVIEW_CLI=${import ./_lib/preview-package.nix p}/bin/preview-publisher
+        export PREVIEW_CLI=${p.local.preview-publisher}/bin/preview-publisher
         export WORKSPACE_GUIDE=${./guide.md}
         export TAILNET_DOMAIN=${lib.escapeShellArg self.constants.tailscale-domain}
         exec ${p.callPackage ../../../packages/opencode-controller/package.nix { }}/bin/opencode-controller
