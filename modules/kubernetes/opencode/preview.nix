@@ -23,7 +23,7 @@ let
   workload = self.lib.mkNixContainer {
     name = relay;
     executable = "preview-publisher";
-    package = import ./_preview-package.nix;
+    package = import ./_lib/preview-package.nix;
   };
   reader = {
     kind = "ServiceAccount";

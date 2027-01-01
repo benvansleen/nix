@@ -89,7 +89,7 @@ done
 openssl rand -hex 32 > controller-password
 ```
 
-In `modules/kubernetes/_kata-keys.nix`, add an attribute set named after
+In `modules/kubernetes/opencode/_lib/keys.nix`, add an attribute set named after
 the node. Paste one `.pub` line per attribute. Trailing comments are stripped.
 All four keys must be distinct and unique across nodes.
 

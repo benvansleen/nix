@@ -9,7 +9,7 @@ let
   publicKeys =
     node:
     let
-      raw = (import ./_kata-keys.nix).${node} or { };
+      raw = (import ./_lib/keys.nix).${node} or { };
       # Strip optional OpenSSH comments before comparing identities.
       keys =
         lib.genAttrs
@@ -32,9 +32,8 @@ let
           );
       values = builtins.attrValues keys;
     in
-    assert lib.assertMsg (
-      !(builtins.elem "" values) && lib.allUnique values
-    ) "Enroll four distinct ${node} ECDSA P-384 public keys in modules/kubernetes/_kata-keys.nix";
+    assert lib.assertMsg (!(builtins.elem "" values) && lib.allUnique values)
+      "Enroll four distinct ${node} ECDSA P-384 public keys in modules/kubernetes/opencode/_lib/keys.nix";
     keys;
   secretPrefix = node: "kata_${lib.replaceStrings [ "-" ] [ "_" ] node}_";
   account = self.constants.users.ben;
@@ -48,7 +47,7 @@ let
       map (
         node:
         let
-          files = import ./_kata-ssh.nix {
+          files = import ./_lib/ssh.nix {
             inherit node;
             keys = publicKeys node;
           };
@@ -101,9 +100,9 @@ let
             export XDG_DATA_HOME="$HOME/.local/share"
             export DIRENV_CONFIG=${writeTextDir "direnvrc" ''
               source ${nix-direnv}/share/nix-direnv/direnvrc
-              ${builtins.readFile ./_opencode-direnvrc.sh}
+              ${builtins.readFile ./scripts/direnvrc.sh}
             ''}
-            ${builtins.readFile ./_opencode-shell.sh}
+            ${builtins.readFile ./scripts/shell.sh}
           '')
         ];
     };
@@ -113,8 +112,8 @@ let
       p.writeShellScriptBin "worker" ''
         set -eu
         conf=/entrypoint/config/$WORKSPACE_NODE
-        ${p.bash}/bin/bash ${./_kata-identity.sh} /identity /tmp/identity key nix
-        exec ${p.bash}/bin/bash ${./_kata-worker.sh} "$conf" ${p.openssh}/bin/sshd
+        ${p.bash}/bin/bash ${./scripts/identity.sh} /identity /tmp/identity key nix
+        exec ${p.bash}/bin/bash ${./scripts/worker.sh} "$conf" ${p.openssh}/bin/sshd
       '';
   };
   controller = self.lib.mkNixContainer {
@@ -143,14 +142,14 @@ let
           echo "Refusing to start on an unverified controller claim" >&2
           exit 1
         }
-        ${p.bash}/bin/bash ${./_kata-identity.sh} /identity /tmp/identity key
+        ${p.bash}/bin/bash ${./scripts/identity.sh} /identity /tmp/identity key
         cd /data
         export WORKER_SSH_CONFIG="/entrypoint/config/$WORKSPACE_NODE/ssh_config"
-        export PLAYWRIGHT_BRIDGE=${import ./_playwright-bridge.nix { pkgs = p; }}
-        export PREVIEW_CLI=${import ./_preview-package.nix p}/bin/preview-publisher
-        export WORKSPACE_GUIDE=${../programs/_opencode-k3s.md}
+        export PLAYWRIGHT_BRIDGE=${import ./_lib/playwright-bridge.nix { pkgs = p; }}
+        export PREVIEW_CLI=${import ./_lib/preview-package.nix p}/bin/preview-publisher
+        export WORKSPACE_GUIDE=${./guide.md}
         export TAILNET_DOMAIN=${lib.escapeShellArg self.constants.tailscale-domain}
-        exec ${p.callPackage ../../packages/opencode-controller/package.nix { }}/bin/opencode-controller
+        exec ${p.callPackage ../../../packages/opencode-controller/package.nix { }}/bin/opencode-controller
       '';
   };
   application =
@@ -254,7 +253,7 @@ let
         "kata-workspace-${node}" = {
           inherit namespace;
           createNamespace = true;
-          resources = import ./_kata-resources.nix {
+          resources = import ./_lib/resources.nix {
             apiAddress = self.constants.tailscale-dns-ip;
             host = "${node}.opencode.vansleen.dev";
             inherit
@@ -304,7 +303,7 @@ in
                 };
             }
           )
-          (import ./_kata-host.nix {
+          (import ./_lib/host.nix {
             inherit pkgs;
             keys = publicKeys config.networking.hostName;
             prefix = secretPrefix config.networking.hostName;
@@ -319,7 +318,7 @@ in
       let
         pipelines = map (
           node:
-          import ./_kata-pipeline.nix {
+          import ./_lib/pipeline.nix {
             inherit config node lib;
             prefix = secretPrefix node;
           }

@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 diagnostics = runpy.run_path(
-    str(Path(__file__).resolve().parents[2] / "kubernetes" / "_host_diagnostics.py")
+    str(Path(__file__).resolve().parents[2] / "kubernetes/opencode/scripts/host_diagnostics.py")
 )
 
 

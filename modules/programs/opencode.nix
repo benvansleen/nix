@@ -9,7 +9,7 @@
             mutableSettings = true;
             settings = {
               autoupdate = false;
-              instructions = [ "${./_opencode-k3s.md}" ];
+              instructions = [ "${../kubernetes/opencode/guide.md}" ];
               plugins = [
                 {
                   package = "opencode-mobile-notifications@0.1.2";

@@ -21,7 +21,7 @@
           description = "Read-only OpenCode host snapshot";
           path = [ config.systemd.package ];
           serviceConfig = {
-            ExecStart = "${pkgs.python3}/bin/python3 -I ${./_host_diagnostics.py}";
+            ExecStart = "${pkgs.python3}/bin/python3 -I ${./scripts/host_diagnostics.py}";
             StandardInput = "null";
             StandardOutput = "socket";
             StandardError = "journal";

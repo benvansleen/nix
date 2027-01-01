@@ -3,16 +3,16 @@
 # shellcheck disable=SC2016
 # Run with bash, jq, direnv and coreutils on PATH and nix-direnv's direnvrc as $1.
 set -euo pipefail
-src=$(realpath "$(dirname "$0")/../../kubernetes")
+src=$(realpath "$(dirname "$0")/../../kubernetes/opencode/scripts")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp"/{config,home,plain,b,"project a/sub"}
-cat "$1" "$src/_opencode-direnvrc.sh" >"$tmp/config/direnvrc"
+cat "$1" "$src/direnvrc.sh" >"$tmp/config/direnvrc"
 
 run() (
   cd "$tmp/$1"
   env -i PATH="$PATH" HOME="$tmp/home" DIRENV_CONFIG="$tmp/config" \
-    XDG_DATA_HOME="$tmp/data" bash "$src/_opencode-shell.sh" -c "$2"
+    XDG_DATA_HOME="$tmp/data" bash "$src/shell.sh" -c "$2"
 )
 
 for project in "project a" b; do

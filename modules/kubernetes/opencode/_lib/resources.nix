@@ -139,7 +139,7 @@ let
       inherit port;
     }
   ];
-  egress = import ./_opencode-egress.nix;
+  egress = import ./egress.nix;
   api = [
     {
       to = [ { ipBlock.cidr = "10.43.0.1/32"; } ];

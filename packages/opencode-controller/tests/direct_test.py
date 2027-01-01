@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MODULE = HERE / "../../../modules/kubernetes"
+MODULE = HERE / "../../../modules/kubernetes/opencode"
 REMOTE = "unix:///tmp/identity/nix.sock"
 
 
@@ -28,7 +28,7 @@ def project(d, role, entries):
         file.chmod(0o444)
         (mount / name).symlink_to("..data/" + name)
     dest = d / role
-    output("bash", MODULE / "_kata-identity.sh", mount, dest, *entries)
+    output("bash", MODULE / "scripts/identity.sh", mount, dest, *entries)
     assert dest.stat().st_mode & 0o777 == 0o700
     for file in dest.iterdir():
         assert file.stat().st_mode & 0o777 == 0o600
@@ -90,7 +90,7 @@ def main(d):
             "--json",
             "--impure",
             "--expr",
-            f'import {MODULE.resolve()}/_kata-ssh.nix {{ node="test-node"; keys=builtins.fromJSON (builtins.getEnv "TEST_PUBLIC_KEYS"); }}',
+            f'import {MODULE.resolve()}/_lib/ssh.nix {{ node="test-node"; keys=builtins.fromJSON (builtins.getEnv "TEST_PUBLIC_KEYS"); }}',
             env=dict(os.environ, TEST_PUBLIC_KEYS=json.dumps(keys)),
         )
     )
@@ -232,7 +232,7 @@ PidFile none
 
 
 def test_relay(worker, user, values):
-    script = (MODULE / "_kata-worker.sh").read_text()
+    script = (MODULE / "scripts/worker.sh").read_text()
     script = script.replace("/tmp/identity", str(worker)).replace(
         "kata-nix@", user + "@"
     )

@@ -12,7 +12,7 @@ let
       pkgs:
       pkgs.writeScriptBin "opencode-dev-cleaner" ''
         #!${pkgs.python3}/bin/python3 -I
-        ${builtins.readFile ./_opencode_cleanup.py}
+        ${builtins.readFile ./scripts/cleanup.py}
       '';
     executable = "opencode-dev-cleaner";
   };
@@ -401,7 +401,7 @@ in
                 ];
               }
             ];
-            egress = (import ./_opencode-egress.nix) ++ [
+            egress = (import ./_lib/egress.nix) ++ [
               { to = [ { podSelector = { }; } ]; }
             ];
           };

@@ -127,7 +127,7 @@
                     };
                     # Sandbox routes from the opencode-dev namespace;
                     # confined to this hostname by the admission guard
-                    # in opencode-dev.nix.
+                    # in opencode/dev.nix.
                     websecure-opencode-dev = {
                       port = 8443;
                       hostname = "*.opencode-dev.${domain}";

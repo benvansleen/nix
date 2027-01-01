@@ -181,7 +181,7 @@ in
                 "Ingress"
                 "Egress"
               ];
-              egress = (import ./_opencode-egress.nix) ++ [
+              egress = (import ./_lib/egress.nix) ++ [
                 { to = [ { namespaceSelector.matchLabels."kubernetes.io/metadata.name" = "opencode-dev"; } ]; }
               ];
             };

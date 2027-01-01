@@ -9,7 +9,7 @@ from deployment.domain import Policy
 from deployment.rollout import complete
 
 bridge = runpy.run_path(
-    str(Path(__file__).resolve().parents[2] / "kubernetes" / "_playwright.py")
+    str(Path(__file__).resolve().parents[2] / "kubernetes/opencode/scripts/playwright.py")
 )
 
 

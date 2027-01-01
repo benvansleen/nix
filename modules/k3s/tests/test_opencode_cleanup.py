@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 cleanup = runpy.run_path(
-    str(Path(__file__).resolve().parents[2] / "kubernetes" / "_opencode_cleanup.py")
+    str(Path(__file__).resolve().parents[2] / "kubernetes/opencode/scripts/cleanup.py")
 )
 
 
