@@ -99,6 +99,26 @@ without another prompt.
    after creation. Updates don't extend its lifetime. Deleting a disposable claim
    destroys its data. Never put production data in the sandbox.
 
+## Use brokered credentials
+
+Only Kata workers can use `secret-proxy` in the `opencode` namespace.
+It injects GitHub credentials upstream. Never relay this access to
+`opencode-dev` workloads or previews.
+Do not ask for, print, or copy secret values; you cannot read the proxy's
+Secret, and its logs must stay free of credentials.
+
+- Only HTTPS requests through CONNECT receive credentials. List routes with
+  `curl -s http://secret-proxy.opencode.svc.cluster.local:8080/routes`.
+- MITM listener for CLI tools in the worker: worker shells already
+  default `HTTPS_PROXY` to
+  `secret-proxy.opencode.svc.cluster.local:8081` and `SSL_CERT_FILE`
+  (plus `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE`) to a combined bundle of the
+  system CAs and the proxy CA baked into the worker image
+  (`/entrypoint/config/secret-proxy/ca.crt`), with cluster-internal
+  hosts bypassed via `NO_PROXY`, plus a placeholder `GH_TOKEN` (`gh`
+  refuses to run unauthenticated; the proxy strips and replaces it).
+  No setup needed; override the variables per shell if required.
+
 ## Use the browser and phone
 
 - Call Playwright's `browser_navigate` directly. The first call starts the

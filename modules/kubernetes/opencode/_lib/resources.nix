@@ -205,6 +205,16 @@ in
             ];
             ports = ports 9090;
           }
+          {
+            # Worker-only metadata and HTTPS CONNECT listeners in opencode.
+            to = [
+              {
+                namespaceSelector.matchLabels."kubernetes.io/metadata.name" = "opencode";
+                podSelector.matchLabels.app = "secret-proxy";
+              }
+            ];
+            ports = (ports 8080) ++ (ports 8081);
+          }
         ]
       );
   networkPolicies.controller =

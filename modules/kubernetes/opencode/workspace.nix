@@ -58,7 +58,13 @@ let
   worker = self.lib.mkNixContainer {
     name = "kata-worker";
     runtime = {
-      configFiles = sshFiles "worker";
+      # The secret-proxy CA certificate is public; baking it into the
+      # image lets worker shells trust the MITM listener by default.
+      # Rotating the CA requires recommitting secret-proxy-ca.crt and
+      # redeploying the worker (or overriding SSL_CERT_FILE per shell).
+      configFiles = (sshFiles "worker") // {
+        "secret-proxy/ca.crt" = builtins.readFile ./secret-proxy-ca.crt;
+      };
       account = account // {
         home = "${base}/home";
       };
@@ -74,6 +80,7 @@ let
           fd
           findutils
           getent
+          gh
           git
           gmp
           gnugrep
@@ -98,6 +105,26 @@ let
           direnv
           (writeShellScriptBin "opencode-shell" ''
             export XDG_DATA_HOME="$HOME/.local/share"
+            # Brokered credentials by default (secret-proxy in opencode);
+            # cluster-internal traffic bypasses the proxy via NO_PROXY.
+            # Share a read-only bundle across simultaneous SSH sessions.
+            if [[ -z ''${SSL_CERT_FILE:-} || $SSL_CERT_FILE == /entrypoint/ca-bundle.crt ]]; then
+              export SSL_CERT_FILE=${
+                runCommand "worker-ca-bundle.crt" { } ''
+                  cat ${cacert}/etc/ssl/certs/ca-bundle.crt ${./secret-proxy-ca.crt} > "$out"
+                ''
+              }
+            fi
+            export GIT_SSL_CAINFO="''${GIT_SSL_CAINFO:-$SSL_CERT_FILE}"
+            export CURL_CA_BUNDLE="''${CURL_CA_BUNDLE:-$SSL_CERT_FILE}"
+            export HTTPS_PROXY="''${HTTPS_PROXY:-http://secret-proxy.opencode.svc.cluster.local:8081}"
+            export https_proxy="''${https_proxy:-$HTTPS_PROXY}"
+            export NO_PROXY="''${NO_PROXY:+$NO_PROXY,}localhost,127.0.0.1,.svc.cluster.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
+            export no_proxy="''${no_proxy:-$NO_PROXY}"
+            # gh refuses to run unauthenticated. This placeholder is not a
+            # credential: the proxy strips client Authorization headers and
+            # injects the real token for configured routes.
+            export GH_TOKEN="''${GH_TOKEN:-secret-proxy-brokered}"
             export DIRENV_CONFIG=${writeTextDir "direnvrc" ''
               source ${nix-direnv}/share/nix-direnv/direnvrc
               ${builtins.readFile ./scripts/direnvrc.sh}
