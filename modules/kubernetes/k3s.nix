@@ -21,6 +21,7 @@
         opencode-preview
         opencode-browser
         opencode-dev
+        secret-proxy
         pihole
         searx
         tailscale-operator

@@ -351,9 +351,9 @@
     "type": "git",
     "url": "ssh://git@github.com/benvansleen/secrets.git",
     "ref": "HEAD",
-    "rev": "bdf7bda91dd4322590d23c913ff453bad630f567",
-    "narHash": "sha256-AGGLtSQLYXaWA2RkAR5sNcfpZUw5z54tTY0NkLaCHFw=",
-    "lastModified": 1798819475
+    "rev": "86604194bd1e0b5c3281586703a2510113ded77b",
+    "narHash": "sha256-R8MpNsO8sumOJ2DVvW9E6rztkr9NTRoCb+qfGuCfUcA=",
+    "lastModified": 1798837400
   },
   "sops-nix": {
     "type": "github",

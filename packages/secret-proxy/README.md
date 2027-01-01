@@ -4,7 +4,7 @@ Secret-injecting credential broker (Lisette). Only Kata workers in
 enrolled namespaces may reach either listener. Workers can use the full
 GitHub API permissions of the configured token without reading it.
 `opencode-dev` workloads have no access. It runs in the `opencode` namespace (see
-`modules/kubernetes/secret-proxy.nix`) with two listeners sharing one
+`modules/kubernetes/opencode/secret-proxy.nix`) with two listeners sharing one
 operator-defined route table:
 
 - **Metadata** `:8080` — no forwarding. Only `GET /healthz`,
