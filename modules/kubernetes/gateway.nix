@@ -144,7 +144,39 @@
                   service.enabled = true;
                 };
 
-                ports.web.expose.default = false;
+                ports = {
+                  web.expose.default = false;
+
+                  # OpenCode clients long-poll (/wait, ~25s) and hold SSE
+                  # streams (15s heartbeats) that iOS parks while the phone
+                  # is locked. Idle timeout must stay disabled: the HTTP/2
+                  # read-idle timer fires even while heartbeats flow (the
+                  # client sends no frames between polls), so a finite
+                  # value kills live streams. Parked-connection recycling
+                  # is handled by keepAliveMaxTime below instead.
+                  websecure = {
+                    transport = {
+                      respondingTimeouts = {
+                        # Bound request uploads on the shared entrypoint.
+                        # Long-lived SSE responses only need unbounded writes.
+                        readTimeout = "60s";
+                        writeTimeout = 0;
+                        idleTimeout = 0;
+                      };
+                      # Recycle connections periodically (Connection: close on
+                      # the next request after 5m) so a resurrected connection
+                      # cannot wedge indefinitely. Gateway listeners cannot
+                      # restrict ALPN to HTTP/1.1 in Traefik 3.8, so bounded
+                      # connection lifetime is the available equivalent.
+                      keepAliveMaxTime = 300;
+                    };
+
+                    # Reject encoded NULs in request paths (never legitimate;
+                    # other encoded characters stay allowed for path-bearing
+                    # APIs). Any denial also silences the startup warning.
+                    http.encodedCharacters.allowEncodedNullCharacter = false;
+                  };
+                };
               };
             };
 
