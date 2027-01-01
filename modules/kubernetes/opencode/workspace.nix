@@ -105,6 +105,9 @@ let
               p.callPackage ../../../packages/opencode-controller/package.nix { }
             }/bin/opencode-discover "$@"
           '')
+          (writeShellScriptBin "opencode-pty" ''
+            exec ${p.callPackage ../../../packages/opencode-controller/package.nix { }}/bin/opencode-pty
+          '')
           gmp
           gnugrep
           gnused

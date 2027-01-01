@@ -65,6 +65,13 @@ location to pick up changes. Repository permissions, provider settings,
 shell substitutions, MCP launchers and executable plugins are excluded.
 Keep the general controller-side project scanner disabled.
 
+Standalone terminals use the pinned `OPENCODE_NODE_PTY_PATH` backend
+hook. `terminal.mjs` verifies that the SSH backend is active before
+enabling the upstream PTY layer. Only `pty-worker.mjs` opens a native
+terminal. Input and resize messages travel over SSH stdin, and terminal
+output returns over stdout. The reported PID belongs to the SSH client.
+SSH server TTY allocation stays disabled.
+
 The controller opens
 `/data/opencode/opencode.db` with `XDG_DATA_HOME=/data`. `/data`
 is the `state` subdirectory of `controller-data` in this node's

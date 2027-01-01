@@ -29,6 +29,8 @@ runCommand "opencode-controller" { } ''
       "move"
       "discover"
       "project"
+      "terminal"
+      "pty-worker"
     ]
   )}
   ln -s ${deps}/node_modules "$out/lib/node_modules"
@@ -47,4 +49,9 @@ runCommand "opencode-controller" { } ''
   exec ${nodejs_26}/bin/node "$out/lib/discover.mjs" "\$@"
   EOF
   chmod +x "$out/bin/opencode-discover"
+  cat > "$out/bin/opencode-pty" <<EOF
+  #!${runtimeShell}
+  exec ${nodejs_26}/bin/node "$out/lib/pty-worker.mjs"
+  EOF
+  chmod +x "$out/bin/opencode-pty"
 ''

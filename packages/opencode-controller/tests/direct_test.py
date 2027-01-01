@@ -44,12 +44,13 @@ def main(d):
     assert json.loads(output("nix", "store", "info", "--json"))["trusted"] is False
     app = Path(os.environ["CONTROLLER"])
     (d / "node_modules").symlink_to(app / "lib/node_modules")
-    for name in ["listener", "move", "policy", "preview", "project", "server", "ssh", "workspace"]:
+    for name in ["listener", "move", "policy", "preview", "project", "server", "ssh", "terminal", "workspace"]:
         src = (app / "lib" / (name + ".mjs")).read_text()
         # Substitute disposable paths only, never SSH into the real checkout.
         src = src.replace("/usr/bin/opencode-shell", str(d / "test-shell"))
         src = src.replace("/usr/bin/opencode-git", str(app / "bin/opencode-git"))
         src = src.replace("/usr/bin/opencode-discover", str(app / "bin/opencode-discover"))
+        src = src.replace("/usr/bin/opencode-pty", str(app / "bin/opencode-pty"))
         src = src.replace("/tmp/proc-", f"{d}/proc-")
         if name == "policy":
             src = 'import { approval } from "./approval.mjs"\n' + src.replace(

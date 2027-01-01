@@ -10,6 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Permission } from "@opencode/core/permission"
 import { moves } from "./move.mjs"
 import { projectConfig } from "./project.mjs"
+import { terminal } from "./terminal.mjs"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { EnvironmentHost } from "@opencode/core/environment/host"
 import { Workspace } from "@opencode/core/workspace"
@@ -96,6 +97,7 @@ export function workspace(node, sshConfig, { home, root, code, nvim, workerHome 
     ),
   )
   const overrides = [
+    terminal,
     // Kata is already provisioned, even between short-lived SSH operations.
     WorkspaceConnector.node.replace(Workspace.connectorNode.mapLayer((layer) =>
       Layer.effect(WorkspaceConnector.Service, Effect.gen(function* () {

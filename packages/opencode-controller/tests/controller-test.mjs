@@ -47,6 +47,34 @@ async function clientHandshake(url, auth) {
   console.log("PASS paired client, WebSocket initialization and single-use credentials")
 }
 
+async function terminal(url, authorization) {
+  const headers = { authorization, "content-type": "application/json", "x-opencode-ticket": "1" }
+  const create = await fetch(url + "pty", { method: "POST", headers, body: "{}" })
+  assert.equal(create.status, 200)
+  const endpoint = url + "pty/" + (await create.json()).data.id
+  const resize = await fetch(endpoint, {
+    method: "PUT", headers, body: JSON.stringify({ size: { cols: 101, rows: 31 } }),
+  })
+  assert.equal(resize.status, 200)
+  const token = await fetch(endpoint + "/connect-token", { method: "POST", headers })
+  assert.equal(token.status, 200)
+  const socket = new WebSocket(endpoint.replace("http:", "ws:") + "/connect?ticket=" + (await token.json()).data.ticket)
+  try {
+    const signal = AbortSignal.timeout(10000)
+    await once(socket, "open", { signal })
+    socket.send('test -t 0 && test -z "$PASSWORD_FILE" && echo "worker:$TEST_WORKER_SHELL:$(stty size)"\r')
+    let output = ""
+    while (!output.includes("worker:loaded:31 101")) {
+      const [event] = await once(socket, "message", { signal })
+      if (typeof event.data === "string") output += event.data
+    }
+  } finally {
+    socket.close()
+    await fetch(endpoint, { method: "DELETE", headers })
+  }
+  console.log("PASS SSH terminal, ticket, resize and controller environment isolation")
+}
+
 const required = ["shell", "read"].map((id) => ({ id }))
 assert.throws(() => assertToolPolicy([], []), /Missing required/)
 assert.throws(() => assertToolPolicy([...required, { id: "browser_unreviewed" }], []), /Unreviewed/)
@@ -134,6 +162,7 @@ for (const restart of [false, true]) {
     assert.equal((await fetch(url + "info")).status, 401)
     if (!restart) {
       await clientHandshake(url, authorization)
+      await terminal(url, authorization)
       await call("session", { location: { directory: "/etc" } }, 400)
       const vim = await call("session", { location: { directory: `${dir}/.config/nvim` } })
       assert.equal(vim.location.directory, `${dir}/.config/nvim`)
