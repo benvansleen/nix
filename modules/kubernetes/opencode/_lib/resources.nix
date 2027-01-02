@@ -8,12 +8,6 @@
   lib,
 }:
 let
-  # Reserve the original local volumes across the namespace change. Never
-  # let the provisioner replace an enrolled node's history with an empty PV.
-  retained = {
-    desktop = "pvc-df12a97b-8df7-4da4-8a20-8a13585462e5";
-    laptop = "pvc-1444c717-0bd2-431d-be0f-f33d44221232";
-  };
   deployment = w: role: mounts: env: port: {
     spec = {
       replicas = 1;
@@ -166,7 +160,6 @@ let
 in
 {
   persistentVolumeClaims.controller-data.spec = {
-    volumeName = lib.mkIf (builtins.hasAttr node retained) retained.${node};
     accessModes = [ "ReadWriteOnce" ];
     storageClassName = "local-persistent";
     resources.requests.storage = "10Gi";

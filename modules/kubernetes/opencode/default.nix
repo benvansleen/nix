@@ -97,21 +97,6 @@ in
                     "clusterissuers"
                   ])
                 ];
-                # Offline archives. Keep these bound independently of active nodes:
-                # omitting a claim here allows the deployment tool to prune it.
-                persistentVolumeClaims =
-                  lib.genAttrs
-                    [
-                      "opencode-desktop-data"
-                      "opencode-laptop-data"
-                    ]
-                    (_: {
-                      spec = {
-                        accessModes = [ "ReadWriteOnce" ];
-                        storageClassName = "local-persistent";
-                        resources.requests.storage = "10Gi";
-                      };
-                    });
               };
             };
           };

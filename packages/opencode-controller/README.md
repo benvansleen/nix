@@ -98,13 +98,13 @@ An empty claim fails closed. Restore the complete state from a verified
 backup before starting a replacement. Keep the claim bound: `Retain`
 alone does not reattach the storage or protect against disk failure.
 
-Desktop and laptop pin their existing PV names in
-`modules/kubernetes/opencode/_lib/resources.nix`. Before deploying a
-namespace change, stop the old writers and rebind the retained PV to the
+Kubernetes maintains the volume binding on each live `controller-data`
+claim. Before a namespace change, record the bound PV name, stop the
+old writers and rebind the retained PV to the
 new claim from an admin terminal. Verify `Bound`, the original PV name,
 node affinity and claim UID before applying the workload plan. A regular
 apply can prune the old claim; it cannot transfer a binding between
-namespaces. Keep the separate archive claims in `opencode` untouched.
+namespaces.
 
 Generate a fresh set for each node. Work outside the shared trees in a private
 temporary directory. Keep the password in your password manager. Never put
