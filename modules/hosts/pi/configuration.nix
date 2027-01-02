@@ -58,7 +58,6 @@
               "--ssh"
               "--accept-risk=lose-ssh"
               "--exit-node=auto:any"
-              "--advertise-routes=192.168.1.0/24"
             ];
           };
           unbound = {

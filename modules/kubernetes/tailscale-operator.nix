@@ -1,36 +1,10 @@
+{ inputs, ... }:
 let
   namespace = "tailscale";
-  secret-name = "tailscale-operator-oauth";
+  secretName = "tailscale-operator-oidc";
+  inherit (inputs.secrets.tailscale-operator) client_id audience;
 in
 {
-  flake.modules.nixos.k3s-tailscale-operator =
-    {
-      config,
-      lib,
-      ...
-    }:
-    {
-      options.modules.k3s-tailscale-operator = with lib; {
-        enable = mkEnableOption "k3s tailscale-operator oauth";
-      };
-      config =
-        let
-          cfg = config.modules.k3s-tailscale-operator;
-        in
-        lib.mkIf cfg.enable {
-          modules.k3s.secrets = [
-            {
-              inherit namespace;
-              name = secret-name;
-              dataFromSops = {
-                client_id = config.sops.secrets.tailscale_operator_oauth_client_id.path;
-                client_secret = config.sops.secrets.tailscale_operator_oauth_client_secret.path;
-              };
-            }
-          ];
-        };
-    };
-
   flake.modules.kubernetes.tailscale-operator =
     {
       config,
@@ -56,19 +30,23 @@ in
 
             helm.releases.tailscale-operator = {
               chart = charts.tailscale.tailscale-operator;
-              values = {
-                oauthSecretVolume.secret.secretName = secret-name;
-                # operatorConfig.nodeSelector."kubernetes.io/hostname" = "pi";
+              values.oauth = {
+                clientId = client_id;
+                inherit audience;
               };
             };
 
             resources = {
+              # The Tailnet controller reads these same identifiers from a Secret.
+              secrets.${secretName} = {
+                type = "Opaque";
+                stringData = { inherit client_id audience; };
+              };
               tailnets.default = {
                 metadata.name = "default";
-                spec.credentials.secretName = secret-name;
+                spec.credentials = { inherit secretName; };
               };
             };
-
           };
         };
     };

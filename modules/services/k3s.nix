@@ -273,7 +273,6 @@
           k3s-opencode
           k3s-pihole
           k3s-searx
-          k3s-tailscale-operator
           k3s-local-storage
         ];
 
@@ -282,7 +281,6 @@
             k3s-cert-manager.enable = true;
             k3s-pihole.enable = true;
             k3s-searx.enable = true;
-            k3s-tailscale-operator.enable = cfg.useTailscale;
           };
           services.k3s = {
             enable = true;
@@ -292,8 +290,14 @@
               "--disable=servicelb"
               "--disable=metrics-server"
               "--disable=local-storage"
+
               "--kube-controller-manager-arg=node-monitor-period=2s"
               "--kube-controller-manager-arg=node-monitor-grace-period=20s"
+
+              # Sign new service account tokens with the public OIDC issuer.
+              "--kube-apiserver-arg=service-account-issuer=https://oidc.vansleen.dev"
+              # Advertise our publicly accessible verification keys.
+              "--kube-apiserver-arg=service-account-jwks-uri=https://oidc.vansleen.dev/openid/v1/jwks"
             ]
             ++ lib.optionals cfg.useTailscale [
               "--advertise-address=\${K3S_TAILSCALE_IP}"

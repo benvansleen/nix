@@ -365,6 +365,7 @@ in
             )
             (import ./_lib/host.nix {
               inherit pkgs;
+              inherit (config) persist;
               keys = publicKeys config.networking.hostName;
               prefix = secretPrefix config.networking.hostName;
             })

@@ -1,5 +1,6 @@
 {
   pkgs,
+  persist,
   prefix,
   keys,
   ...
@@ -83,8 +84,22 @@ in
         StandardError = "journal";
         ExecStart = "${pkgs.openssh}/bin/sshd -i -e -f ${config}";
         NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+        # systemd accepts TCP on our behalf. The command only needs local
+        # sockets for the Nix daemon and the diagnostics snapshot.
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        RestrictNamespaces = true;
+        RestrictSUIDSGID = true;
+        PrivateDevices = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectProc = "invisible";
         ProtectSystem = "strict";
         ProtectHome = true;
+        # The host key can be a symlink into the sops-nix secrets tree.
+        InaccessiblePaths = [ "-${base}/home" ] ++ pkgs.lib.optional persist.enable "-${persist.root}";
         PrivateTmp = true;
       };
     };
