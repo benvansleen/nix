@@ -14,7 +14,11 @@ let
       };
   };
   stuckPodReaperScript = /* bash */ ''
-    min_age_seconds="''${MIN_AGE_SECONDS:-120}"
+    # Must exceed the longest termination grace period in the cluster
+    # (tailscale proxy pods: 30s, set by the operator; traefik: 15s, see
+    # gateway.nix) so a pod draining on a live-but-not-ready node
+    # finishes instead of being force-deleted mid-drain at grace 0.
+    min_age_seconds="''${MIN_AGE_SECONDS:-45}"
     # kubectl's --request-timeout interferes with in-cluster config discovery.
     kube() {
       timeout 15s kubectl "$@"
@@ -41,8 +45,8 @@ let
 
     trap 'exit 0' TERM INT
     while true; do
-      scan || echo "Reaper scan failed; retrying in 60 seconds" >&2
-      sleep 60 &
+      scan || echo "Reaper scan failed; retrying in 20 seconds" >&2
+      sleep 20 &
       wait "$!"
     done
   '';
@@ -166,7 +170,7 @@ in
                       containers.stuck-pod-reaper = {
                         volumeMounts."/tmp".name = "tmp";
                         env.HOME.value = "/tmp";
-                        env.MIN_AGE_SECONDS.value = "120";
+                        env.MIN_AGE_SECONDS.value = "45";
                         resources = {
                           requests = {
                             cpu = "10m";

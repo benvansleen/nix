@@ -57,6 +57,19 @@
                 # traefik, metrics).
                 global.aliasHeadersStrategy = "delete";
 
+                deployment = {
+                  # Two replicas, spread across nodes by the topology
+                  # constraint in performanceFavoredPodSpec above, so one
+                  # node loss does not take the gateway down with it.
+                  replicas = 2;
+
+                  # Lowered from the chart default (60s) so the stuck-pod
+                  # reaper can force-delete a wedged pod sooner; the chart's
+                  # surge-first rolling update (maxUnavailable 0) means the
+                  # replacement is already serving before this pod drains.
+                  terminationGracePeriodSeconds = 15;
+                };
+
                 # Backend TLS (Traefik -> backends): TLS 1.3 with
                 # post-quantum key exchange only.
                 serversTransport = {
@@ -150,7 +163,25 @@
                     loadBalancerClass = "tailscale";
                   };
 
-                  annotations."tailscale.com/hostname" = "gateway";
+                  # Route through the HA ProxyGroup (see
+                  # tailscale-operator.nix) instead of a single operator
+                  # proxy pod; hostname names the shared Tailscale Service.
+                  #
+                  # MIGRATION (one-time, before first apply of this change):
+                  # the live Service is a standalone L3 ingress that the
+                  # operator will not migrate in place — its standalone
+                  # reconciler ignores Services carrying this annotation and
+                  # never cleans up the old StatefulSet, device, or
+                  # finalizer. Delete the Service first while it is still
+                  # unannotated so the standalone cleanup runs, then apply:
+                  #   kubectl -n gateway delete service traefik
+                  # Recreation gets a new svc:gateway VIP (MagicDNS name
+                  # unchanged); verify status.loadBalancer.ingress changed
+                  # before calling the migration done.
+                  annotations = {
+                    "tailscale.com/hostname" = "gateway";
+                    "tailscale.com/proxy-group" = "gateway-ha";
+                  };
                 };
 
                 metrics.prometheus = {
