@@ -1,4 +1,4 @@
-import { normalize, resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { Context, Effect, Layer, Option } from 'effect'
 import { WorkspaceDriver } from '@opencode/sdk/effect'
 import { Session } from '@opencode/core/session'
@@ -8,7 +8,7 @@ import { PtyTicket } from '@opencode/core/pty/ticket'
 import { Mcp } from '@opencode/core/mcp/index'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { Permission } from '@opencode/core/permission'
-import { moves } from './move.js'
+import { moves, workerDirectory } from './move.js'
 import { projectConfig } from './project.js'
 import { terminal } from './terminal.js'
 import { SessionTransfer } from '@opencode/core/session/transfer'
@@ -28,23 +28,17 @@ type ServiceOf<M> = M extends { readonly Service: Context.ServiceClass<any, any,
 export interface WorkspacePaths {
   readonly home: string
   readonly root: string
-  readonly code: string
-  readonly nvim: string
   readonly workerHome: string
 }
 
 export function workspace(
   node: string,
   sshConfig: string,
-  { home, root, code, nvim, workerHome }: WorkspacePaths,
+  { home, root, workerHome }: WorkspacePaths,
 ) {
   // Keep the upstream ID prefix and use the node as the stable suffix.
   const [prefix] = Workspace.ID.create().split('_')
   const workspaceID = Workspace.ID.make(`${prefix}_${node}`)
-  const allowed = (dir: unknown): dir is string =>
-    typeof dir === 'string' &&
-    normalize(dir) === dir &&
-    (dir === root || dir === nvim || dir === code || dir.startsWith(code + '/'))
   const location = { directory: root, workspaceID } as unknown as Location.Info
   const bind = (ref: Location.Ref): Location.Ref =>
     ref.workspaceID === undefined
@@ -112,7 +106,7 @@ export function workspace(
         Effect.gen(function* () {
           const service = Context.get(yield* Layer.build(layer), Permission.Service)
           const ref = yield* Location.Service
-          if (allowed(ref.directory) && ref.workspaceID === workspaceID) {
+          if (ref.workspaceID === workspaceID) {
             inventories.add(service)
             yield* Effect.addFinalizer(() => Effect.sync(() => inventories.delete(service)))
             return {
@@ -257,13 +251,23 @@ export function workspace(
         if (input.parentID) return service.create(input)
         const requested = input.location?.directory
         const directory = requested === process.cwd() ? root : requested
-        if (!allowed(directory))
-          return Effect.fail(new Session.FolderNotFoundError({ directory: directory as never }))
+        const missing = () => new Session.FolderNotFoundError({ directory: directory as never })
+        if (
+          !directory ||
+          !isAbsolute(directory) ||
+          (input.location?.workspaceID !== undefined && input.location.workspaceID !== workspaceID)
+        )
+          return Effect.fail(missing())
         const { parentID: _parentID, ...rest } = input
-        return service.create({ ...rest, location: { directory: directory as never, workspaceID } })
+        return workerDirectory(sshConfig, directory).pipe(
+          Effect.mapError(missing),
+          Effect.flatMap((real) =>
+            service.create({ ...rest, location: { directory: real as never, workspaceID } }),
+          ),
+        )
       },
     })),
-    moves(sshConfig, home, workspaceID, allowed),
+    moves(sshConfig, home, workspaceID),
     decorate(SessionTransfer, (service) => ({
       import: (input) => service.import({ ...input, location }),
     })),
@@ -277,7 +281,7 @@ export function workspace(
     location,
     overrides: (config: Parameters<typeof projectConfig>[0]) => [
       ...overrides,
-      projectConfig(config, sshConfig, workspaceID, allowed),
+      projectConfig(config, sshConfig, workspaceID),
     ],
     bindLocations,
   }

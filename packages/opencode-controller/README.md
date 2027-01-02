@@ -54,9 +54,11 @@ opening the listener. Review that list when updating OpenCode.
 Authenticated directory requests share the session workspace. The phone
 picker starts at the configured host home. File access (including absolute
 attachment uploads) is limited by the worker user's Unix permissions.
-Creating and moving sessions is restricted to the two configuration
-checkouts and `~/Code` or its descendants. Moves require a canonical
-destination on the same worker; select the real path for a symlink.
+Sessions can start in any accessible directory on the enrolled worker.
+Launching from the host home keeps that sparse directory as the session
+working directory; the shell's `$HOME` remains the persistent worker home.
+Moves require a canonical destination on the same worker; select the real
+path for a symlink. Preview approval applies across the entire workspace.
 
 The worker runs the upstream Git plugin for repository metadata, status
 and diffs. `discover.ts` collects project-root `opencode.json[c]` and

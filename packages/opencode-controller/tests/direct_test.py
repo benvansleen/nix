@@ -52,6 +52,12 @@ def main(d):
         src = src.replace("/usr/bin/opencode-discover", str(app / "bin/opencode-discover"))
         src = src.replace("/usr/bin/opencode-pty", str(app / "bin/opencode-pty"))
         src = src.replace("/tmp/proc-", f"{d}/proc-")
+        if name == "server":
+            # Exercise native publication approvals outside any checkout.
+            assert "preflight(location)" in src
+            src = src.replace(
+                "preflight(location)", "preflight({ ...location, directory: paths.home })"
+            )
         if name == "policy":
             src = 'import { approval } from "./approval.mjs"\n' + src.replace(
                 "const tools = yield* Tool.Service",

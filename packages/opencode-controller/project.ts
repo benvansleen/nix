@@ -101,7 +101,6 @@ export function projectConfig(
   options: Parameters<typeof Config.configured>[0],
   ssh: string,
   workspaceID: Workspace.ID,
-  allowed: (directory: string) => boolean,
 ) {
   return Config.node.replace(
     Config.configured(options).mapLayer((layer) =>
@@ -110,9 +109,8 @@ export function projectConfig(
         Effect.gen(function* () {
           const config = Context.get(yield* Layer.build(layer), Config.Service)
           const location = yield* Location.Service
-          if (location.workspaceID !== workspaceID || !allowed(location.directory)) return config
+          if (location.workspaceID !== workspaceID) return config
           const directory = location.project.directory
-          if (!allowed(directory)) return config
           const project = yield* probe(ssh, '/usr/bin/opencode-discover', directory).pipe(
             Effect.flatMap((text) => Effect.try(() => decode(directory, JSON.parse(text)))),
             Effect.orElseSucceed(() => ({ entries: [], found: [] })),

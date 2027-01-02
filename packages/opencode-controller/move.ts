@@ -7,18 +7,15 @@ import { SessionStore } from '@opencode/core/session/store'
 import type { Workspace } from '@opencode/core/workspace'
 import { probe } from './ssh.js'
 
+export const workerDirectory = (ssh: string, directory: string) =>
+  probe(ssh, 'sh', '-ec', 'test -d "$1" && test -x "$1" && realpath -e -- "$1"', 'sh', directory)
+
 // Scope worker probes to upstream SessionMove. Its inbox lock, execution
 // handoff, child propagation and event projection remain upstream-owned.
-export function moves(
-  ssh: string,
-  home: string,
-  workspaceID: Workspace.ID,
-  allowed: (directory: string) => boolean,
-) {
+export function moves(ssh: string, home: string, workspaceID: Workspace.ID) {
   const missing = (directory: string) =>
     Effect.fail(new SessionMove.DestinationNotFoundError({ directory: directory as never }))
-  const check = (directory: string) =>
-    probe(ssh, 'sh', '-ec', 'test -d "$1" && realpath -e -- "$1"', 'sh', directory)
+  const check = (directory: string) => workerDirectory(ssh, directory)
   return SessionMove.node.replace(
     SessionMove.node.mapLayer((layer) =>
       Layer.effect(
@@ -29,13 +26,11 @@ export function moves(
           const fs = {
             isDir: (dir: string) => Effect.isSuccess(check(dir)),
             stat: (dir: string) =>
-              allowed(dir)
-                ? check(dir).pipe(
-                    Effect.flatMap((real) =>
-                      real === dir ? Effect.succeed({ type: 'Directory' }) : missing(dir),
-                    ),
-                  )
-                : missing(dir),
+              check(dir).pipe(
+                Effect.flatMap((real) =>
+                  real === dir ? Effect.succeed({ type: 'Directory' }) : missing(dir),
+                ),
+              ),
             // stat already checked the canonical path. Never follow a link into
             // another tree between validation and recording the destination.
             resolve: Effect.succeed,

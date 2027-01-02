@@ -105,6 +105,11 @@ mkdirSync(`${dir}/repo/child`, { recursive: true })
 mkdirSync(`${dir}/.config/nvim`, { recursive: true })
 mkdirSync(`${dir}/Code`)
 symlinkSync(`${dir}/worker-home`, `${dir}/Code/escape`)
+execFileSync('git', ['init', '-q', `${dir}/worker-home`])
+writeFileSync(
+  `${dir}/worker-home/opencode.json`,
+  JSON.stringify({ commands: { outside: { template: 'Review changes' } } }),
+)
 execFileSync('git', ['init', '-q', '-b', 'workspace-test', `${dir}/repo`])
 mkdirSync(`${dir}/repo/.opencode/skills/probe`, { recursive: true })
 writeFileSync(
@@ -137,8 +142,6 @@ for (const restart of [false, true]) {
       WORKSPACE_PATHS: JSON.stringify({
         home: dir,
         root: `${dir}/repo`,
-        nvim: `${dir}/.config/nvim`,
-        code: `${dir}/Code`,
         workerHome: `${dir}/worker-home`,
       }),
       PLAYWRIGHT_BRIDGE: process.env.PLAYWRIGHT_BRIDGE,
@@ -175,11 +178,25 @@ for (const restart of [false, true]) {
     if (!restart) {
       await clientHandshake(url, authorization)
       await terminal(url, authorization)
-      await call('session', { location: { directory: '/etc' } }, 400)
+      for (const directory of [`${dir}/absent`, `${dir}/repo/child/file.txt`])
+        await call('session', { location: { directory } }, 400)
+      const chosen = `ses_${randomBytes(13).toString('hex')}`
+      const launched = await call('session', { id: chosen, location: { directory: dir } })
+      assert.equal(launched.id, chosen)
+      assert.equal((await call(`session/${chosen}`)).location.directory, dir)
+      await call(`session/${chosen}/shell`, { command: 'pwd; echo "$TEST_WORKER_SHELL"' }, 204)
+      assert.equal(
+        (await call(`session/${chosen}/context`)).at(-1).output.output.trim(),
+        `${dir}\nloaded`,
+      )
+      const outside = await call('session', { location: { directory: '/etc' } })
+      assert.equal(outside.location.directory, '/etc')
+      await call(`session/${outside.id}/move`, { directory: '~' }, 204)
+      assert.equal((await call(`session/${outside.id}`)).location.directory, dir)
       const vim = await call('session', { location: { directory: `${dir}/.config/nvim` } })
       assert.equal(vim.location.directory, `${dir}/.config/nvim`)
       const sub = await call('session', { parentID: vim.id })
-      for (const directory of ['~/Code/escape', '~/Code/absent', '/tmp'])
+      for (const directory of ['~/Code/escape', '~/Code/absent', '~/repo/child/file.txt'])
         await call(`session/${vim.id}/move`, { directory }, 400)
       await call(`session/${vim.id}/move`, { directory: `${dir}/repo` }, 204)
       for (const moved of [vim, sub]) {
@@ -188,13 +205,19 @@ for (const restart of [false, true]) {
         assert.equal(location.workspaceID, vim.location.workspaceID)
       }
       id = (await call('session', {})).id
-      await call(`session/${id}/move`, { directory: '/tmp' }, 400)
       const current = await fetch(url + 'location', { headers: { authorization } })
       assert.equal((await current.json()).directory, `${dir}/repo`)
       assert.equal((await call('vcs')).branch.current, 'workspace-test')
       const commands = await call('command')
       assert(commands.some((item) => item.name === 'checkrepo'))
       assert(!commands.some((item) => item.name === 'denied'))
+      const workerQuery = new URLSearchParams({ 'location[directory]': `${dir}/worker-home` })
+      // A cold location publishes its commands asynchronously after activation.
+      for (let i = 0; ; i++) {
+        if ((await call(`command?${workerQuery}`)).some((item) => item.name === 'outside')) break
+        assert(i < 50, 'Missing command outside checkout roots')
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
       assert((await call('agent')).some((item) => item.id === 'reviewer'))
       assert((await call('skill')).some((item) => item.id === 'probe'))
       assert((await call('vcs/status')).some((item) => item.file === 'child/file.txt'))
