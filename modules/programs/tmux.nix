@@ -140,7 +140,7 @@
 
               set-option -g status-interval 1
               set-option -g automatic-rename on
-              set-option -g automatic-rename-format "#{?#{==:#{pane_current_command},${shell.NIX_MAIN_PROGRAM}},#{b:pane_current_path},#{pane_current_command}}"
+              set-option -g automatic-rename-format "#(${lib.getExe pkgs.local.tmux-pane-command} ${shell.NIX_MAIN_PROGRAM} #{pane_pid})"
               set -g status-justify centre
 
               set -g status-left-length 100
