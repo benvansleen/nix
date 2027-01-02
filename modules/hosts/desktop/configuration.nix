@@ -47,9 +47,12 @@
           ];
         };
         kata.enable = true;
-        k3s.nodeLabels = [
-          "node.vansleen.dev/tier=performance"
-        ];
+        k3s = {
+          opencode.enable = true;
+          nodeLabels = [
+            "node.vansleen.dev/tier=performance"
+          ];
+        };
       };
       boot.kernelModules = [ "kvm_amd" ];
 

@@ -41,14 +41,16 @@
       };
     in
     {
-      options.modules.kata.enable = lib.mkEnableOption "Kata Containers runtime for k3s (per-Pod microVMs)";
-      options.modules.kata.advertise = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = ''
-          Register the Kata scheduling label with k3s. Disable during host
-          validation. This does not remove a label from an existing Node.
-        '';
+      options.modules.kata = with lib; {
+        enable = mkEnableOption "Kata Containers runtime for k3s (per-Pod microVMs)";
+        advertise = mkOption {
+          type = types.bool;
+          default = true;
+          description = ''
+            Register the Kata scheduling label with k3s. Disable during host
+            validation. This does not remove a label from an existing Node.
+          '';
+        };
       };
 
       config = lib.mkIf config.services.k3s.enable (
@@ -58,12 +60,12 @@
             # starts containerd, including on rollback to a disabled runtime.
             systemd.services.k3s.preStart = lib.mkBefore (
               if cfg.enable then
-                ''
+                /* sh */ ''
                   install -d -m 0755 ${dropInDir}
                   ln -sfnT ${containerdConfig} ${dropInDir}/kata.toml
                 ''
               else
-                ''
+                /* sh */ ''
                   case "$(readlink ${dropInDir}/kata.toml || true)" in
                     /nix/store/*-kata-containerd.toml) rm -f ${dropInDir}/kata.toml ;;
                   esac

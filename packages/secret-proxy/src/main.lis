@@ -200,11 +200,7 @@ fn load_config(path: string) -> Result<Config, error> {
   let mut raw = RawConfig { .. }
   json.Unmarshal(data, &raw).map_err(|_| errors.New("decode config failed"))?
 
-  let raw_routes = match raw.routes {
-    Some(routes) => routes,
-    None => [],
-  }
-
+  let raw_routes = raw.routes.unwrap_or([])
   let mut routes: mut Slice<Route> = []
   let mut names = Map.new<string, bool>()
   let mut matches = Map.new<string, bool>()
@@ -431,9 +427,12 @@ fn dial_upstream(
   for resolved in ips {
     let ip = resolved.IP
     if !is_public_ip(ip) { continue }
-    match dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port)) {
-      Ok(conn) => return Ok(conn),
-      Err(_) => (),
+    if let Ok(conn) = dialer.DialContext(
+      ctx,
+      network,
+      net.JoinHostPort(ip.String(), port),
+    ) {
+      return Ok(conn)
     }
   }
   Err(errors.New("no public upstream address"))
@@ -568,10 +567,9 @@ impl Server {
     let mut out = http
       .NewRequestWithContext(ctx, method, target, body)
       .map_err(|_| http.StatusBadGateway)?
-    let mut cloned = match header {
-      Some(h) => h.Clone().unwrap_or_else(|| http.Header(Map.new())),
-      None => http.Header(Map.new()),
-    }
+    let mut cloned = header.map_or_else(|| http.Header(Map.new()), |h| h
+      .Clone()
+      .unwrap_or_else(|| http.Header(Map.new())))
     sanitize_request_headers(cloned, route)
     out.Header = Some(cloned)
     out.ContentLength = content_length
@@ -654,10 +652,7 @@ impl Server {
     let authority = if request.Host != "" {
       request.Host
     } else {
-      match request.URL {
-        Some(url) => url.Host,
-        None => "",
-      }
+      request.URL.map_or("", |url| url.Host)
     }
     let (raw_host, port) = match net.SplitHostPort(authority) {
       Ok(pair) => pair,
@@ -736,10 +731,7 @@ impl Server {
         let _ = error_response(413, "request too large").Write(tls_conn)
         return
       }
-      let expect = match req.Header {
-        Some(h) => h.Get("Expect"),
-        None => "",
-      }
+      let expect = req.Header.map_or("", |h| h.Get("Expect"))
       if strings.EqualFold(expect, "100-continue") {
         let _ = io.WriteString(tls_conn, "HTTP/1.1 100 Continue\r\n\r\n")
       }
@@ -768,10 +760,10 @@ impl Server {
       let _ = tls_conn.SetReadDeadline(zero<time.Time>())
       let (forwarded, status, route_name) = self.handle_mitm_request(req, host)
       log_access("mitm", route_name, status)
-      let mut resp = match forwarded {
-        Some(r) => r,
-        None => error_response(http.StatusBadGateway, "upstream unavailable"),
-      }
+      let mut resp = forwarded.unwrap_or_else(|| error_response(
+        status,
+        "upstream unavailable",
+      ))
       if let Some(header) = resp.Header {
         let mut header = header
         strip_hop_by_hop(header)
@@ -964,13 +956,10 @@ fn set_response_header(
 }
 
 fn delete_response_header(resp: mut Ref<http.Response>, name: string) {
-  match resp.Header {
-    Some(header) => {
-      let mut header = header
-      header.Del(name)
-    },
-    None => (),
-  }
+  resp.Header.map_or((), |h| {
+    let mut header = h
+    header.Del(name)
+  })
 }
 
 fn error_response(status: int, message: string) -> mut Ref<http.Response> {

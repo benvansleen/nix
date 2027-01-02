@@ -87,7 +87,12 @@ let
       certificates = true;
       timezones = true;
       fhs =
-        p: with p; [
+        p:
+        with p;
+        let
+          controller = p.local.opencode-controller;
+        in
+        [
           acl
           attr
           bashInteractive
@@ -99,21 +104,19 @@ let
           gh
           git
           (writeShellScriptBin "opencode-git" ''
-            exec ${p.callPackage ../../../packages/opencode-controller/package.nix { }}/bin/opencode-git "$@"
+            exec ${controller}/bin/opencode-git "$@"
           '')
           (writeShellScriptBin "opencode-discover" ''
-            exec ${
-              p.callPackage ../../../packages/opencode-controller/package.nix { }
-            }/bin/opencode-discover "$@"
+            exec ${controller}/bin/opencode-discover "$@"
           '')
           (writeShellScriptBin "opencode-pty" ''
-            exec ${p.callPackage ../../../packages/opencode-controller/package.nix { }}/bin/opencode-pty
+            exec ${controller}/bin/opencode-pty "$@"
           '')
           gmp
           gnugrep
           gnused
           hostname
-          (writeShellScriptBin "host-diagnostics" ''
+          (writeShellScriptBin "host-diagnostics" /* sh */ ''
             read -r NODE_IP < /tmp/identity/node
             [[ $NODE_IP =~ ^[0-9.]+$ ]] || exit 1
             exec ${openssh}/bin/ssh -T -F /entrypoint/config/"$WORKSPACE_NODE"/ssh_config \
@@ -130,7 +133,7 @@ let
           util-linux
           zlib
           direnv
-          (writeShellScriptBin "opencode-shell" ''
+          (writeShellScriptBin "opencode-shell" /* sh */ ''
             export XDG_DATA_HOME="$HOME/.local/share"
             export GIT_CONFIG_SYSTEM="''${GIT_CONFIG_SYSTEM:-/entrypoint/config/gitconfig}"
             # Brokered credentials by default (secret-proxy in opencode);
@@ -326,66 +329,70 @@ let
 in
 {
   flake.modules = {
-    nixos.k3s-opencode = { config, pkgs, ... }: {
-      config = lib.mkIf config.modules.k3s.opencode.enable (
-        lib.mkMerge [
-          (
-            let
-              node = config.networking.hostName;
-              password = "${secretPrefix node}controller_password";
-              client = pkgs.opencode.jailed;
-            in
-            {
-              # Only the local user's jailed client receives this node's password.
-              # Do not put it in argv, shell history or either shared checkout.
-              sops.secrets.${password} = {
-                owner = account.name;
-                mode = "0400";
-              };
-              # Never inject the node password into a caller-selected server or subcommand.
-              home-manager.users.${account.name}.programs.opencode.package =
-                (pkgs.writeShellScriptBin "opencode" ''
-                  set -eu
-                  if (( $# )); then
-                    exec ${client}/bin/opencode "$@"
-                  fi
-                  password=$(<${lib.escapeShellArg config.sops.secrets.${password}.path})
-                  [[ ''${#password} -ge 32 ]] || exit 1
-                  export OPENCODE_PASSWORD="$password"
-                  exec ${client}/bin/opencode --server https://${node}.opencode.vansleen.dev
-                '')
-                // {
-                  inherit (client) meta passthru version;
+    nixos = {
+      k3s-opencode = { config, pkgs, ... }: {
+        config = lib.mkIf config.modules.k3s.opencode.enable (
+          lib.mkMerge [
+            (
+              let
+                node = config.networking.hostName;
+                password = "${secretPrefix node}controller_password";
+                client = pkgs.opencode.jailed;
+              in
+              {
+                # Only the local user's jailed client receives this node's password.
+                # Do not put it in argv, shell history or either shared checkout.
+                sops.secrets.${password} = {
+                  owner = account.name;
+                  mode = "0400";
                 };
-            }
-          )
-          (import ./_lib/host.nix {
-            inherit pkgs;
-            keys = publicKeys config.networking.hostName;
-            prefix = secretPrefix config.networking.hostName;
-          })
-          (worker.nixosModule { inherit pkgs; })
-          (controller.nixosModule { inherit pkgs; })
-        ]
-      );
-    };
-    nixos."k3s/server" =
-      { config, ... }:
-      let
-        pipelines = map (
-          node:
-          import ./_lib/pipeline.nix {
-            inherit config node lib;
-            prefix = secretPrefix node;
-          }
-        ) nodes;
-      in
-      {
-        config = lib.mkIf (config.services.k3s.enable && config.services.k3s.role == "server") {
-          sops.secrets = lib.mkMerge (map (p: p.sops.secrets) pipelines);
-          modules.k3s.secrets = lib.concatMap (p: p.modules.k3s.secrets) pipelines;
-        };
+                # Never inject the node password into a caller-selected server or subcommand.
+                home-manager.users.${account.name}.programs.opencode.package =
+                  (pkgs.writeShellScriptBin "opencode" ''
+                    set -eu
+                    if (( $# )); then
+                      exec ${client}/bin/opencode "$@"
+                    fi
+                    password=$(<${lib.escapeShellArg config.sops.secrets.${password}.path})
+                    [[ ''${#password} -ge 32 ]] || exit 1
+                    export OPENCODE_PASSWORD="$password"
+                    exec ${client}/bin/opencode --server https://${node}.opencode.vansleen.dev
+                  '')
+                  // {
+                    inherit (client) meta passthru version;
+                  };
+              }
+            )
+            (import ./_lib/host.nix {
+              inherit pkgs;
+              keys = publicKeys config.networking.hostName;
+              prefix = secretPrefix config.networking.hostName;
+            })
+            (worker.nixosModule { inherit pkgs; })
+            (controller.nixosModule { inherit pkgs; })
+          ]
+        );
       };
+
+      "k3s/server" =
+        { config, ... }:
+        let
+          pipelines = map (
+            node:
+            import ./_lib/pipeline.nix {
+              inherit config node lib;
+              prefix = secretPrefix node;
+            }
+          ) nodes;
+        in
+        {
+          config = lib.mkIf (config.services.k3s.enable && config.services.k3s.role == "server") {
+            sops.secrets = lib.mkMerge (map (p: p.sops.secrets) pipelines);
+            modules.k3s.secrets = lib.concatMap (p: p.modules.k3s.secrets) pipelines;
+          };
+        };
+    };
+
     kubernetes.k3s.config =
       let
         identities = lib.concatMap (node: builtins.attrValues (publicKeys node)) nodes;

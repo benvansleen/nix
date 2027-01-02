@@ -1,7 +1,6 @@
 {
   self,
   lib,
-  k3sRegistry,
   ...
 }:
 
@@ -83,14 +82,6 @@ in
       { config, ... }:
       let
         inherit (config.modules.opencode) nodes;
-        # Kata is only scheduled where every registered node supports it.
-        useKata =
-          config.modules.kata.enable
-          && lib.all (
-            node:
-            builtins.elem "katacontainers.io/kata-runtime=true"
-              k3sRegistry.hosts.${node}.config.modules.k3s.nodeLabels
-          ) nodes;
         workerNamespaces = map (node: "opencode-${node}") nodes;
       in
       {
@@ -110,7 +101,6 @@ in
                 );
                 spec = lib.mkMerge [
                   proxy.podSpec
-                  (lib.mkIf useKata { runtimeClassName = "kata-qemu"; })
                   {
                     automountServiceAccountToken = false;
                     enableServiceLinks = false;
@@ -147,8 +137,10 @@ in
                           readOnly = true;
                         };
                       };
-                      ports.broker.containerPort = 8080;
-                      ports.mitm.containerPort = 8081;
+                      ports = {
+                        broker.containerPort = 8080;
+                        mitm.containerPort = 8081;
+                      };
                       readinessProbe.httpGet = {
                         path = "/healthz";
                         port = "broker";
@@ -174,13 +166,15 @@ in
             };
             services.${proxy.name}.spec = {
               selector = labels;
-              ports.broker = {
-                port = 8080;
-                targetPort = "broker";
-              };
-              ports.mitm = {
-                port = 8081;
-                targetPort = "mitm";
+              ports = {
+                broker = {
+                  port = 8080;
+                  targetPort = "broker";
+                };
+                mitm = {
+                  port = 8081;
+                  targetPort = "mitm";
+                };
               };
             };
             networkPolicies.${proxy.name}.spec = {

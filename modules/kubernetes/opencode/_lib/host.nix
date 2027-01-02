@@ -4,12 +4,13 @@
   keys,
   ...
 }:
+
 let
   base = "/var/lib/opencode/direct";
   user = "kata-nix";
   # sshd invokes the account shell with -c. Never evaluate those arguments.
   # Keep the account restricted even outside this socket-activated listener.
-  shell = pkgs.writeShellScriptBin "kata-nix-only" ''
+  shell = pkgs.writeShellScriptBin "kata-nix-only" /* sh */ ''
     set -euo pipefail
     if [[ $# == 2 && $1 == -c && $2 == host-diagnostics ]]; then
       exec ${pkgs.socat}/bin/socat -T 16 -u UNIX-CONNECT:/run/opencode-diagnostics/snapshot STDOUT

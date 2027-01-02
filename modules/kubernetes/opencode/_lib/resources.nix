@@ -164,21 +164,28 @@ in
     storageClassName = "local-persistent";
     resources.requests.storage = "10Gi";
   };
-  serviceAccounts.worker.automountServiceAccountToken = false;
-  serviceAccounts.controller.automountServiceAccountToken = false;
-  deployments.${worker.name} = deployment worker "worker" {
-    home = paths.workerHome;
-    inherit (paths) code nvim;
-    config = paths.root;
-  } { NODE_IP.valueFrom.fieldRef.fieldPath = "status.hostIP"; } 2222;
-  deployments.${controller.name} = deployment controller "controller" { } {
-    HOME.value = "/data";
-    WORKSPACE_HOST.value = host;
-    POD_IP.valueFrom.fieldRef.fieldPath = "status.podIP";
-    PASSWORD_FILE.value = "/identity/password";
-  } 4096;
-  services.worker = service "worker" 2222;
-  services.controller = service "controller" 4096;
+  serviceAccounts = {
+    worker.automountServiceAccountToken = false;
+    controller.automountServiceAccountToken = false;
+  };
+  deployments = {
+    ${worker.name} = deployment worker "worker" {
+      home = paths.workerHome;
+      inherit (paths) code nvim;
+      config = paths.root;
+    } { NODE_IP.valueFrom.fieldRef.fieldPath = "status.hostIP"; } 2222;
+
+    ${controller.name} = deployment controller "controller" { } {
+      HOME.value = "/data";
+      WORKSPACE_HOST.value = host;
+      POD_IP.valueFrom.fieldRef.fieldPath = "status.podIP";
+      PASSWORD_FILE.value = "/identity/password";
+    } 4096;
+  };
+  services = {
+    worker = service "worker" 2222;
+    controller = service "controller" 4096;
+  };
   networkPolicies.worker =
     policy "worker"
       [
@@ -188,9 +195,10 @@ in
         }
       ]
       (
-        https
-        ++ api
-        ++ [
+        lib.flatten [
+          https
+          api
+
           { to = [ { namespaceSelector.matchLabels."kubernetes.io/metadata.name" = "opencode-dev"; } ]; }
           {
             to = [ { ipBlock.cidr = "100.64.0.0/10"; } ];
@@ -231,9 +239,9 @@ in
         }
       ]
       (
-        https
-        ++ api
-        ++ [
+        lib.flatten [
+          https
+          api
           {
             to = [
               {

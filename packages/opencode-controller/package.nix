@@ -22,7 +22,7 @@ runCommand "opencode-controller"
     nativeBuildInputs = [ typescript ];
     meta.mainProgram = "opencode-controller";
   }
-  ''
+  /* sh */ ''
     cp -r ${./.} build
     chmod -R u+w build
     cd build

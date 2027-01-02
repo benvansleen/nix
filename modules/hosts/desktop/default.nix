@@ -22,7 +22,6 @@
       zsa
     ];
 
-    config.modules.k3s.opencode.enable = true;
     config.machine = {
       name = "desktop";
       desktop = true;
