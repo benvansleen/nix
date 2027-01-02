@@ -78,14 +78,26 @@
           after = [ "openrgb.service" ];
           serviceConfig = {
             Type = "oneshot";
-            TimeoutStartSec = "90s";
+            TimeoutStartSec = "240s";
           };
           script = /* sh */ ''
-            client=(${lib.getExe config.services.hardware.openrgb.package} --client 127.0.0.1:6472)
+            server="${config.services.hardware.openrgb.server.host}:${toString config.services.hardware.openrgb.server.port}"
+            client=(${lib.getExe config.services.hardware.openrgb.package} --client "$server")
             board="MSI MAG X670E TOMAHAWK WIFI (MS-7E12)"
 
             # The SDK accepts connections before device discovery finishes.
-            until "''${client[@]}" --list-devices | ${pkgs.gnugrep}/bin/grep -Fq "$board"; do
+            # Bound the wait and log the last device list on failure: a
+            # client that cannot reach the server falls back to standalone
+            # local detection and still exits 0, so a silent spin here
+            # would mask a broken server connection as success.
+            attempt=0
+            until "''${client[@]}" --list-devices 2>/dev/null | ${pkgs.gnugrep}/bin/grep -Fq "$board"; do
+              attempt=$((attempt + 1))
+              if [ "$attempt" -ge 30 ]; then
+                echo "openrgb-color: '$board' not visible via $server after $attempt attempts; last device list:" >&2
+                "''${client[@]}" --list-devices >&2 || true
+                exit 1
+              fi
               sleep 2
             done
             exec "''${client[@]}" --device "$board" --mode static --color 080808

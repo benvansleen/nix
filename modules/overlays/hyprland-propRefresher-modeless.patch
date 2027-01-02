@@ -1,0 +1,26 @@
+Upstream fix for Hyprland #16727/#16876: SIGABRT ("cannot alloc a FB with
+negative / zero size!") when a connected-but-modeless monitor (0x0) exists
+at startup and the deferred REFRESH_BLUR_FB config pass builds its resources.
+
+Upstream PR hyprwm/Hyprland#16927 (commit 1aa477bed3), merged to main
+2026-11-10, after the v0.57.2 tag (2026-11-09). 0.57.2 is still the latest
+release and the version carried by nixpkgs master/unstable and our detsys
+weekly pin, so no tack update can pick this up yet.
+
+Drop this patch once the pinned nixpkgs carries a Hyprland release
+containing #16927 (0.57.3+/0.58+), i.e. remove it together with the
+hyprland override in default.nix when `hyprland.version` in the pin
+no longer reports 0.57.2.
+
+diff --git a/src/config/supplementary/propRefresher/PropRefresher.cpp b/src/config/supplementary/propRefresher/PropRefresher.cpp
+--- a/src/config/supplementary/propRefresher/PropRefresher.cpp
++++ b/src/config/supplementary/propRefresher/PropRefresher.cpp
+@@ -80,7 +80,7 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
+         g_pHyprRenderer->refreshBlurProvider();
+ 
+         for (auto const& m : State::monitorState()->monitors()) {
+-            if (!m)
++            if (!m || m->m_transformedSize.x <= 0 || m->m_transformedSize.y <= 0)
+                 continue;
+ 
+             m->resources()->refreshBlurFB();

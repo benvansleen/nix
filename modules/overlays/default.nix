@@ -57,13 +57,19 @@ in
     };
 
     overlays = {
-      default = final: _prev: {
+      default = final: prev: {
         stable = import inputs.nixpkgs-stable {
           inherit (final.stdenv.hostPlatform) system;
           inherit (final) config;
         };
 
         inherit (final.local) nushell;
+
+        # 1/2/2027: Drop once the pinned nixpkgs carries a Hyprland release with
+        # upstream PR #16927 (post-0.57.2 main only; see patch header).
+        hyprland = prev.hyprland.overrideAttrs (old: {
+          patches = (old.patches or [ ]) ++ [ ./hyprland-propRefresher-modeless.patch ];
+        });
       };
     };
   };

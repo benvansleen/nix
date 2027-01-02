@@ -70,6 +70,14 @@
             After = [ "graphical-session.target" ];
             PartOf = [ "graphical-session.target" ];
           };
+          # A compositor restart (e.g. start-hyprland safe-mode relaunch)
+          # kills the AstalHyprland socket; without a restart the service
+          # stays dead because graphical-session.target never re-fires.
+          # hyprland.start (ben-hyprland) also (re)starts it explicitly.
+          Service = {
+            Restart = "on-failure";
+            RestartSec = "2s";
+          };
         };
 
         wayland.windowManager.hyprland = {
