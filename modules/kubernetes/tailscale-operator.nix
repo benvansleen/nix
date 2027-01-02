@@ -78,7 +78,7 @@ in
               # StatefulSet ordinal on the dead node to be force-deleted.
               # The ProxyClass stamps a stable label on the proxy pods so
               # the topology spread constraint can select them.
-              proxyClasses.gateway-ha.spec.statefulSet.pod = {
+              proxyClasses.gateway.spec.statefulSet.pod = {
                 labels."app.kubernetes.io/name" = "gateway-proxy";
                 tolerations = quickFailureTolerations;
                 topologySpreadConstraints = [
@@ -91,12 +91,12 @@ in
                 ];
               };
 
-              proxyGroups.gateway-ha = {
-                metadata.name = "gateway-ha";
+              proxyGroups.gateway = {
+                metadata.name = "gateway";
                 spec = {
                   type = "ingress";
                   replicas = 2;
-                  proxyClass = "gateway-ha";
+                  proxyClass = "gateway";
                 };
               };
             };

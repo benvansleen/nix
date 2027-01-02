@@ -180,7 +180,7 @@
                   # before calling the migration done.
                   annotations = {
                     "tailscale.com/hostname" = "gateway";
-                    "tailscale.com/proxy-group" = "gateway-ha";
+                    "tailscale.com/proxy-group" = "gateway";
                   };
                 };
 
