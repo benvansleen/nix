@@ -1,35 +1,35 @@
-import { createServer } from "node:http"
-import { projectSkills } from "./project.js"
-import { NodeHttpServer } from "@effect/platform-node"
-import { Context, Effect, Layer, Option } from "effect"
-import { HttpRouter, HttpServerRequest, UrlParams } from "effect/http"
-import { ServerAuth } from "@opencode/server/auth"
-import { ServerFetch } from "@opencode/server/fetch"
-import { authorizedRequest, unauthorizedResponse } from "@opencode/server/middleware/authorization"
-import { REDACTED_URL_PARAMS, withoutParentSpan } from "@opencode/server/request-tracing"
-import { createRoutes } from "@opencode/server/routes"
-import { isPairingConnectURL } from "@opencode/protocol/groups/server"
-import { hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
-import { hasPtyConnectTicketURL } from "@opencode/protocol/groups/pty"
-import { hasPersistentPtyConnectTicketURL } from "@opencode/protocol/groups/persistent-pty"
-import { Automation } from "@opencode/core/automation"
-import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
-import { SessionSearchBuild } from "@opencode/core/session/search-build"
-import { SessionRestart } from "@opencode/core/session/execution/restart"
-import { Workspace } from "@opencode/core/workspace"
-import { SdkPlugins } from "@opencode/core/plugin/sdk"
-import preview from "./preview.js"
-import { Instance } from "@opencode/core/instance/service"
-import { LocationServiceMap } from "@opencode/core/location-service-map"
-import type { projectConfig } from "./project.js"
+import { createServer } from 'node:http'
+import { projectSkills } from './project.js'
+import { NodeHttpServer } from '@effect/platform-node'
+import { Context, Effect, Layer, Option } from 'effect'
+import { HttpRouter, HttpServerRequest, UrlParams } from 'effect/http'
+import { ServerAuth } from '@opencode/server/auth'
+import { ServerFetch } from '@opencode/server/fetch'
+import { authorizedRequest, unauthorizedResponse } from '@opencode/server/middleware/authorization'
+import { REDACTED_URL_PARAMS, withoutParentSpan } from '@opencode/server/request-tracing'
+import { createRoutes } from '@opencode/server/routes'
+import { isPairingConnectURL } from '@opencode/protocol/groups/server'
+import { hasMcpClientTicketURL } from '@opencode/protocol/groups/mcp'
+import { hasPtyConnectTicketURL } from '@opencode/protocol/groups/pty'
+import { hasPersistentPtyConnectTicketURL } from '@opencode/protocol/groups/persistent-pty'
+import { Automation } from '@opencode/core/automation'
+import { BrowserTunnelGateway } from '@opencode/core/experimental/browser-tunnel'
+import { SessionSearchBuild } from '@opencode/core/session/search-build'
+import { SessionRestart } from '@opencode/core/session/execution/restart'
+import { Workspace } from '@opencode/core/workspace'
+import { SdkPlugins } from '@opencode/core/plugin/sdk'
+import preview from './preview.js'
+import { Instance } from '@opencode/core/instance/service'
+import { LocationServiceMap } from '@opencode/core/location-service-map'
+import type { projectConfig } from './project.js'
 
 // Only let canonical pairing and ticket URLs reach their own OpenCode
 // validators without Basic auth. The router still authorizes every API call.
 function usesRouteCredential(request: HttpServerRequest.HttpServerRequest) {
-  if (request.method !== "GET" || !request.url.startsWith("/")) return false
-  const url = URL.parse(request.url, "http://localhost")
-  const path = request.url.split("?", 1)[0]
-  if (!url || url.pathname !== path || /[;#\\]/.test(path) || path.startsWith("//")) return false
+  if (request.method !== 'GET' || !request.url.startsWith('/')) return false
+  const url = URL.parse(request.url, 'http://localhost')
+  const path = request.url.split('?', 1)[0]
+  if (!url || url.pathname !== path || /[;#\\]/.test(path) || path.startsWith('//')) return false
   return (
     isPairingConnectURL(url) ||
     hasMcpClientTicketURL(url) ||
@@ -38,7 +38,7 @@ function usesRouteCredential(request: HttpServerRequest.HttpServerRequest) {
   )
 }
 
-export const listen = Effect.fn("Kata.listen")(function* (
+export const listen = Effect.fn('Kata.listen')(function* (
   options: Parameters<typeof createRoutes>[0],
   overrides: (config: Parameters<typeof projectConfig>[0]) => Parameters<typeof createRoutes>[2],
   workspaceID: Workspace.ID | undefined,
@@ -46,7 +46,7 @@ export const listen = Effect.fn("Kata.listen")(function* (
   publicURL: string,
   preflight: Effect.Effect<unknown, unknown, Instance.Service | LocationServiceMap.Service>,
 ) {
-  if (!options.password) throw new Error("Missing server password")
+  if (!options.password) throw new Error('Missing server password')
   const host = options.hostname
   const socket = createServer()
   const urls = () => [publicURL]
@@ -59,20 +59,20 @@ export const listen = Effect.fn("Kata.listen")(function* (
   yield* Context.get(services, SdkPlugins.Service).register(projectSkills)
   yield* Context.get(services, Workspace.Service).create({
     id: workspaceID as unknown as Workspace.ID,
-    provider: "kata",
+    provider: 'kata',
   })
   yield* preflight.pipe(Effect.provide(services))
 
   const http = yield* NodeHttpServer.make(() => socket, { host, port: options.port })
   yield* Effect.addFinalizer(() => Effect.sync(() => socket.closeAllConnections()))
   const gateway = Context.get(services, BrowserTunnelGateway.Service)
-  if (!("port" in http.address)) return yield* Effect.die("Expected a TCP server address")
+  if (!('port' in http.address)) return yield* Effect.die('Expected a TCP server address')
   const port = http.address.port
   yield* Effect.acquireRelease(gateway.addReservedLocalPort(port), () =>
     gateway.removeReservedLocalPort(port),
   )
   const auth = ServerAuth.Config.of({
-    username: "opencode",
+    username: 'opencode',
     password: Option.some(options.password),
   })
   const routes = Context.get(services, HttpRouter.HttpRouter).asHttpEffect()
@@ -82,10 +82,10 @@ export const listen = Effect.fn("Kata.listen")(function* (
       return unauthorizedResponse(request)
     // Start the location-less phone picker above both shared checkouts.
     if (
-      request.url.split("?", 1)[0] === "/api/fs/list" &&
-      !request.headers["x-opencode-directory"]
+      request.url.split('?', 1)[0] === '/api/fs/list' &&
+      !request.headers['x-opencode-directory']
     ) {
-      const headers = { ...request.headers, "x-opencode-directory": encodeURIComponent(pickerHome) }
+      const headers = { ...request.headers, 'x-opencode-directory': encodeURIComponent(pickerHome) }
       return yield* routes.pipe(
         Effect.provideService(HttpServerRequest.HttpServerRequest, request.modify({ headers })),
       )

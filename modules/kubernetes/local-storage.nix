@@ -52,7 +52,7 @@ let
   };
 
   pname = "local-path-provisioner";
-  version = inputs._meta.local-path-provisioner.version;
+  inherit (inputs._meta.local-path-provisioner) version;
   systems = [
     "x86_64-linux"
     "aarch64-linux"

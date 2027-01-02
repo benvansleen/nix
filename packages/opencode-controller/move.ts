@@ -1,11 +1,11 @@
-import { Context, Effect, Layer } from "effect"
-import { FSUtil } from "@opencode/util/fs-util"
-import { Global } from "@opencode/util/global"
-import { Project } from "@opencode/core/project"
-import { SessionMove } from "@opencode/core/session/move"
-import { SessionStore } from "@opencode/core/session/store"
-import type { Workspace } from "@opencode/core/workspace"
-import { probe } from "./ssh.js"
+import { Context, Effect, Layer } from 'effect'
+import { FSUtil } from '@opencode/util/fs-util'
+import { Global } from '@opencode/util/global'
+import { Project } from '@opencode/core/project'
+import { SessionMove } from '@opencode/core/session/move'
+import { SessionStore } from '@opencode/core/session/store'
+import type { Workspace } from '@opencode/core/workspace'
+import { probe } from './ssh.js'
 
 // Scope worker probes to upstream SessionMove. Its inbox lock, execution
 // handoff, child propagation and event projection remain upstream-owned.
@@ -18,7 +18,7 @@ export function moves(
   const missing = (directory: string) =>
     Effect.fail(new SessionMove.DestinationNotFoundError({ directory: directory as never }))
   const check = (directory: string) =>
-    probe(ssh, "sh", "-ec", 'test -d "$1" && realpath -e -- "$1"', "sh", directory)
+    probe(ssh, 'sh', '-ec', 'test -d "$1" && realpath -e -- "$1"', 'sh', directory)
   return SessionMove.node.replace(
     SessionMove.node.mapLayer((layer) =>
       Layer.effect(
@@ -32,7 +32,7 @@ export function moves(
               allowed(dir)
                 ? check(dir).pipe(
                     Effect.flatMap((real) =>
-                      real === dir ? Effect.succeed({ type: "Directory" }) : missing(dir),
+                      real === dir ? Effect.succeed({ type: 'Directory' }) : missing(dir),
                     ),
                   )
                 : missing(dir),

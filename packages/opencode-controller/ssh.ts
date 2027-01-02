@@ -1,9 +1,9 @@
-import { NodeServices } from "@effect/platform-node"
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
-import { Effect, PlatformError, Stream } from "effect"
-import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import type { WorkspaceDriver } from "@opencode/sdk/effect"
+import { NodeServices } from '@effect/platform-node'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { Effect, PlatformError, Stream } from 'effect'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
+import type { WorkspaceDriver } from '@opencode/sdk/effect'
 
 // OpenSSH passes one string to the remote login shell. Never interpolate a
 // command, cwd or environment assignment without quoting it as one word.
@@ -16,8 +16,8 @@ const run = promisify(execFile)
 export const probe = (config: string, ...argv: string[]) =>
   Effect.tryPromise(async (signal: AbortSignal) => {
     const { stdout } = await run(
-      "/usr/bin/ssh",
-      ["-F", config, "worker", argv.map(quote).join(" ")],
+      '/usr/bin/ssh',
+      ['-F', config, 'worker', argv.map(quote).join(' ')],
       {
         signal,
         timeout: 15000,
@@ -25,7 +25,7 @@ export const probe = (config: string, ...argv: string[]) =>
         env: {},
       },
     )
-    return stdout.replace(/\n$/, "")
+    return stdout.replace(/\n$/, '')
   })
 
 export const connect = (
@@ -42,21 +42,21 @@ export const connect = (
       stdin?: Stream.Stream<Uint8Array, PlatformError.PlatformError, never>,
     ) =>
       local.spawn(
-        ChildProcess.make("/usr/bin/ssh", ["-F", config, "worker", args.map(quote).join(" ")], {
-          stdin: stdin ?? "ignore",
+        ChildProcess.make('/usr/bin/ssh', ['-F', config, 'worker', args.map(quote).join(' ')], {
+          stdin: stdin ?? 'ignore',
           extendEnv: false,
         }),
       )
     const error = (description: string) =>
-      PlatformError.badArgument({ module: "Kata", method: "spawn", description })
-    const probe = yield* exec(["test", "-d", directory])
-    if ((yield* probe.exitCode) !== 0) return yield* Effect.fail(fail("worker unavailable"))
+      PlatformError.badArgument({ module: 'Kata', method: 'spawn', description })
+    const probe = yield* exec(['test', '-d', directory])
+    if ((yield* probe.exitCode) !== 0) return yield* Effect.fail(fail('worker unavailable'))
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
-        if (command._tag !== "StandardCommand")
-          return yield* Effect.fail(error("unsupported pipeline"))
+        if (command._tag !== 'StandardCommand')
+          return yield* Effect.fail(error('unsupported pipeline'))
         const { cwd = directory, stdin, env = {} } = command.options
-        const file = "/tmp/proc-" + crypto.randomUUID()
+        const file = '/tmp/proc-' + crypto.randomUUID()
         const assignments = Object.entries(env).map(([k, v]) => {
           assertString(v)
           return `${k}=${v}`
@@ -64,15 +64,15 @@ export const connect = (
         command.args.forEach(assertString)
         const handle = yield* exec(
           [
-            "/usr/bin/setsid",
-            "--wait",
-            "/bin/sh",
-            "-ec",
+            '/usr/bin/setsid',
+            '--wait',
+            '/bin/sh',
+            '-ec',
             `cd -- "$1"; pidfile=$2; shift 2
              trap 'rm -f -- "$pidfile"' EXIT
              echo $$ > "$pidfile"
              /usr/bin/env -- "$@"`,
-            "sh",
+            'sh',
             cwd,
             file,
             ...assignments,
@@ -81,22 +81,22 @@ export const connect = (
           ],
           Stream.isStream(stdin) ? stdin : undefined,
         )
-        const kill = ({ killSignal: signal = "SIGTERM" } = {}) =>
+        const kill = ({ killSignal: signal = 'SIGTERM' } = {}) =>
           Effect.scoped(
             Effect.gen(function* () {
               if (!(yield* handle.isRunning)) return
               const stop = yield* exec([
-                "/bin/bash",
-                "-ec",
+                '/bin/bash',
+                '-ec',
                 'read -r pid < "$1"; [[ $pid =~ ^[1-9][0-9]+$ ]]; kill -s "$2" -- "-$pid"',
-                "bash",
+                'bash',
                 file,
                 signal,
               ])
-              if ((yield* stop.exitCode) !== 0) return yield* Effect.fail(error("signal failed"))
+              if ((yield* stop.exitCode) !== 0) return yield* Effect.fail(error('signal failed'))
             }),
           )
-        yield* Effect.addFinalizer(() => kill({ killSignal: "SIGKILL" }).pipe(Effect.ignore))
+        yield* Effect.addFinalizer(() => kill({ killSignal: 'SIGKILL' }).pipe(Effect.ignore))
         return { ...handle, kill }
       }),
     )
@@ -104,5 +104,5 @@ export const connect = (
   }).pipe(Effect.mapError((cause) => fail(String(cause))))
 
 function assertString(value: unknown): asserts value is string {
-  if (typeof value !== "string") throw new Error("unsupported non-string argument")
+  if (typeof value !== 'string') throw new Error('unsupported non-string argument')
 }

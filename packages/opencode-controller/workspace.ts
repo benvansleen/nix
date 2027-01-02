@@ -1,25 +1,25 @@
-import { normalize, resolve } from "node:path"
-import { Context, Effect, Layer, Option } from "effect"
-import { WorkspaceDriver } from "@opencode/sdk/effect"
-import { Session } from "@opencode/core/session"
-import { Location } from "@opencode/core/location"
-import { LocationServiceMap } from "@opencode/core/location-service-map"
-import { PtyTicket } from "@opencode/core/pty/ticket"
-import { Mcp } from "@opencode/core/mcp/index"
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
-import { Permission } from "@opencode/core/permission"
-import { moves } from "./move.js"
-import { projectConfig } from "./project.js"
-import { terminal } from "./terminal.js"
-import { SessionTransfer } from "@opencode/core/session/transfer"
-import { EnvironmentHost } from "@opencode/core/environment/host"
-import { Workspace } from "@opencode/core/workspace"
-import { FileSystem } from "@opencode/core/filesystem"
-import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
-import { Project } from "@opencode/core/project"
-import { Vcs } from "@opencode/core/vcs"
-import { WorkspaceConnector } from "@opencode/core/environment/workspace-connector"
-import { connect, probe } from "./ssh.js"
+import { normalize, resolve } from 'node:path'
+import { Context, Effect, Layer, Option } from 'effect'
+import { WorkspaceDriver } from '@opencode/sdk/effect'
+import { Session } from '@opencode/core/session'
+import { Location } from '@opencode/core/location'
+import { LocationServiceMap } from '@opencode/core/location-service-map'
+import { PtyTicket } from '@opencode/core/pty/ticket'
+import { Mcp } from '@opencode/core/mcp/index'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { Permission } from '@opencode/core/permission'
+import { moves } from './move.js'
+import { projectConfig } from './project.js'
+import { terminal } from './terminal.js'
+import { SessionTransfer } from '@opencode/core/session/transfer'
+import { EnvironmentHost } from '@opencode/core/environment/host'
+import { Workspace } from '@opencode/core/workspace'
+import { FileSystem } from '@opencode/core/filesystem'
+import { CrossSpawnSpawner } from '@opencode/util/cross-spawn-spawner'
+import { Project } from '@opencode/core/project'
+import { Vcs } from '@opencode/core/vcs'
+import { WorkspaceConnector } from '@opencode/core/environment/workspace-connector'
+import { connect, probe } from './ssh.js'
 
 type ServiceOf<M> = M extends { readonly Service: Context.ServiceClass<any, any, infer S> }
   ? S
@@ -39,12 +39,12 @@ export function workspace(
   { home, root, code, nvim, workerHome }: WorkspacePaths,
 ) {
   // Keep the upstream ID prefix and use the node as the stable suffix.
-  const [prefix] = Workspace.ID.create().split("_")
+  const [prefix] = Workspace.ID.create().split('_')
   const workspaceID = Workspace.ID.make(`${prefix}_${node}`)
   const allowed = (dir: unknown): dir is string =>
-    typeof dir === "string" &&
+    typeof dir === 'string' &&
     normalize(dir) === dir &&
-    (dir === root || dir === nvim || dir === code || dir.startsWith(code + "/"))
+    (dir === root || dir === nvim || dir === code || dir.startsWith(code + '/'))
   const location = { directory: root, workspaceID } as unknown as Location.Info
   const bind = (ref: Location.Ref): Location.Ref =>
     ref.workspaceID === undefined
@@ -60,23 +60,23 @@ export function workspace(
     const map = yield* LocationServiceMap.Service
     const mutable = map as unknown as Record<string, (ref: Location.Ref) => unknown>
     for (const key of [
-      "get",
-      "contextEffect",
-      "contextEffectOption",
-      "cachedContexts",
-      "has",
-      "invalidate",
+      'get',
+      'contextEffect',
+      'contextEffectOption',
+      'cachedContexts',
+      'has',
+      'invalidate',
     ]) {
       const lookup = mutable[key]
       mutable[key] = (ref: Location.Ref) => lookup(bind(ref))
     }
   })
-  const fail = () => new WorkspaceDriver.Error({ message: "Kata worker unavailable" })
+  const fail = () => new WorkspaceDriver.Error({ message: 'Kata worker unavailable' })
   const provider = WorkspaceDriver.make({
     options: {
-      shell: "/usr/bin/opencode-shell",
+      shell: '/usr/bin/opencode-shell',
       home: Effect.succeed(workerHome),
-      rg: Effect.succeed("/usr/bin/rg"),
+      rg: Effect.succeed('/usr/bin/rg'),
     },
     create: () => Effect.succeed({ binding: { workspaceID } }),
     connect: () => connect(sshConfig, root, fail),
@@ -121,11 +121,11 @@ export function workspace(
                 Effect.forEach([...inventories], (owner) => owner.list()).pipe(
                   Effect.map((all) => all.flat()),
                 ),
-              reply: Effect.fn(function* (input: Parameters<Permission.Interface["reply"]>[0]) {
+              reply: Effect.fn(function* (input: Parameters<Permission.Interface['reply']>[0]) {
                 // Upstream treats "always" without a save list as a one-time grant.
                 const request = yield* service.get(input.requestID)
-                if (request?.action === "publish_preview" && input.reply !== "once")
-                  return yield* service.reply({ ...input, reply: "reject" })
+                if (request?.action === 'publish_preview' && input.reply !== 'once')
+                  return yield* service.reply({ ...input, reply: 'reject' })
                 return yield* service.reply(input)
               }),
             }
@@ -155,15 +155,15 @@ export function workspace(
         if (options?.workspaceID !== workspaceID || project.vcs) return project
         const store = yield* probe(
           sshConfig,
-          "git",
-          "-C",
+          'git',
+          '-C',
           directory,
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-common-dir",
+          'rev-parse',
+          '--path-format=absolute',
+          '--git-common-dir',
         ).pipe(Effect.orElseSucceed(() => undefined))
-        return store?.startsWith("/")
-          ? { ...project, vcs: { type: "git", store: store as never } }
+        return store?.startsWith('/')
+          ? { ...project, vcs: { type: 'git', store: store as never } }
           : project
       }),
     })),
@@ -175,20 +175,20 @@ export function workspace(
             Effect.gen(function* () {
               const vcs = Context.get(yield* Layer.build(layer), Vcs.Service)
               const location = yield* Location.Service
-              if (location.workspaceID === workspaceID && location.vcs?.type === "git") {
+              if (location.workspaceID === workspaceID && location.vcs?.type === 'git') {
                 const remote = (operation: string) => (input: unknown) =>
-                  probe(sshConfig, "/usr/bin/opencode-git", operation, JSON.stringify(input)).pipe(
+                  probe(sshConfig, '/usr/bin/opencode-git', operation, JSON.stringify(input)).pipe(
                     Effect.flatMap((json) => Effect.try(() => JSON.parse(json))),
                   )
                 yield* vcs.transform((editor) =>
                   editor.add({
-                    id: "git",
-                    name: "Git",
-                    info: remote("info"),
-                    branches: remote("branches"),
-                    base: remote("base"),
-                    status: remote("status"),
-                    diff: remote("diff"),
+                    id: 'git',
+                    name: 'Git',
+                    info: remote('info'),
+                    branches: remote('branches'),
+                    base: remote('base'),
+                    status: remote('status'),
+                    diff: remote('diff'),
                   }),
                 )
               }
@@ -231,9 +231,9 @@ export function workspace(
               const service = Context.get(yield* Layer.build(layer), Mcp.Service)
               if ((yield* Location.Service).workspaceID === workspaceID) {
                 const bridge = process.env.PLAYWRIGHT_BRIDGE
-                if (!bridge) return yield* Effect.die("PLAYWRIGHT_BRIDGE is not configured")
+                if (!bridge) return yield* Effect.die('PLAYWRIGHT_BRIDGE is not configured')
                 yield* service.attach(
-                  "playwright",
+                  'playwright',
                   new StdioClientTransport({
                     command: bridge,
                     cwd: process.cwd(),
