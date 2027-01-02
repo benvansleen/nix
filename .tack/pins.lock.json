@@ -18,6 +18,7 @@
     "jail": "git+https://git.sr.ht/~alexdavid/jail.nix",
     "lanzaboote": "github:nix-community/lanzaboote",
     "libfprint": "github:vojtapl/libfprint",
+    "lisette": "github:ivov/lisette",
     "local-path-provisioner": "github:rancher/local-path-provisioner",
     "nix-index-database": "github:nix-community/nix-index-database",
     "nixhelm": "github:farcaller/nixhelm",
@@ -216,6 +217,17 @@
     "lastModified": 1796847962,
     "public": true
   },
+  "lisette": {
+    "type": "github",
+    "owner": "ivov",
+    "repo": "lisette",
+    "rev": "c902fdff72b7277b4d255108143ebf185780bd5c",
+    "narHash": "sha256-o3v56fBrHqQcnAGtqWkmdpdPzbMc4E3pVoBhMq/76/w=",
+    "lastModified": 1796493949,
+    "public": true,
+    "tag": "lisette-v0.13.2",
+    "version": "0.13.2"
+  },
   "local-path-provisioner": {
     "type": "github",
     "owner": "rancher",
@@ -339,9 +351,9 @@
     "type": "git",
     "url": "ssh://git@github.com/benvansleen/secrets.git",
     "ref": "HEAD",
-    "rev": "6f2f6b3972dace54cd36747c02728bfdcf8feeb8",
-    "narHash": "sha256-ct7oU2wewidLknLcXwtDf8YFtC3+rlAvE5UQJK9r01A=",
-    "lastModified": 1798386318
+    "rev": "86604194bd1e0b5c3281586703a2510113ded77b",
+    "narHash": "sha256-R8MpNsO8sumOJ2DVvW9E6rztkr9NTRoCb+qfGuCfUcA=",
+    "lastModified": 1798837400
   },
   "sops-nix": {
     "type": "github",

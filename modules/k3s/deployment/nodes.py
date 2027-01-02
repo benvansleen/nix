@@ -17,6 +17,7 @@ from .domain import DeploymentId, History, Participants, Plan, Role
 from .helper import Bundle, Desired
 from .kubernetes import LOCK, NS, PREFIX, Cluster, Resource, run
 from .nix import nix_command, snapshot
+from .opencode import verify_workspace
 from .rollout import labels, verify
 
 
@@ -451,3 +452,6 @@ class Production(Cluster):
 
     def verify(self, plan: Plan, roles: Participants) -> None:
         verify(self, plan, roles)
+        for node in roles:
+            if f"opencode-{node}/controller" in plan.policy:
+                verify_workspace(self, node)

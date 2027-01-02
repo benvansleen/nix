@@ -1,0 +1,1053 @@
+// Preview publisher: trusted in-cluster CLI plus a read-only HTTP relay.
+//
+// With no arguments the binary serves the relay on :8080. With an operation
+// argument (prepare/create/list/revoke/reap) it reads one JSON object on
+// stdin and writes one JSON value on stdout. Publication records are
+// approved unchanged by the caller before `create` provisions a public
+// Ingress; the relay only serves hosts whose record still validates.
+//
+// Wire types are all-Option; validated domain types below them are concrete.
+
+import byteio "go:bytes"
+import "go:context"
+import "go:crypto/rand"
+import "go:crypto/tls"
+import "go:crypto/x509"
+import "go:encoding/json"
+import "go:errors"
+import "go:fmt"
+import "go:io"
+import "go:log"
+import "go:maps"
+import "go:net"
+import "go:net/http"
+import "go:net/http/httputil"
+import "go:net/url"
+import "go:os"
+import "go:regexp"
+import "go:slices"
+import "go:strconv"
+import "go:strings"
+import "go:sync"
+import "go:time"
+
+const IDENTITY: string = "/var/run/secrets/kubernetes.io/serviceaccount/"
+
+const SERVICES: string = "/api/v1/namespaces/opencode-dev/services/"
+
+const INGRESSES: string = "/apis/networking.k8s.io/v1/namespaces/opencode-public/ingresses"
+
+const RECORD_KEY: string = "opencode.vansleen.dev/publication"
+
+const MAX_RESPONSE_BYTES: int64 = 2097152
+
+// --------------------------------------------------------------- wire types
+
+#[json]
+struct RawMetadata {
+  #[json("name")]
+  name: Option<string>,
+  #[json("uid")]
+  uid: Option<string>,
+  #[json("resourceVersion")]
+  resource_version: Option<string>,
+  #[json("creationTimestamp")]
+  creation_timestamp: Option<time.Time>,
+  #[json("deletionTimestamp")]
+  deletion_timestamp: Option<time.Time>,
+  #[json("annotations")]
+  annotations: Option<Map<string, string>>,
+}
+
+#[json]
+struct RawServicePort {
+  #[json("port")]
+  port: Option<int>,
+  #[json("protocol")]
+  protocol: Option<string>,
+}
+
+#[json]
+struct RawServiceSpec {
+  #[json("type")]
+  svc_type: Option<string>,
+  #[json("clusterIP")]
+  cluster_ip: Option<string>,
+  #[json("selector")]
+  selector: Option<Map<string, string>>,
+  #[json("ports")]
+  ports: Option<Slice<RawServicePort>>,
+}
+
+#[json]
+struct RawService {
+  #[json("metadata")]
+  metadata: Option<RawMetadata>,
+  #[json("spec")]
+  spec: Option<RawServiceSpec>,
+}
+
+#[json]
+struct RawPublication {
+  #[json("Name")]
+  name: Option<string>,
+  #[json("Host")]
+  host: Option<string>,
+  #[json("Service")]
+  service: Option<string>,
+  #[json("UID")]
+  uid: Option<string>,
+  #[json("Revision")]
+  revision: Option<string>,
+  #[json("IP")]
+  ip: Option<string>,
+  #[json("Port")]
+  port: Option<int>,
+  #[json("Expires")]
+  expires: Option<time.Time>,
+}
+
+#[json]
+struct RawLBEntry {
+  #[json("hostname")]
+  hostname: Option<string>,
+}
+
+#[json]
+struct RawLBStatus {
+  #[json("ingress")]
+  ingress: Option<Slice<RawLBEntry>>,
+}
+
+#[json]
+struct RawIngressStatus {
+  #[json("loadBalancer")]
+  load_balancer: Option<RawLBStatus>,
+}
+
+#[json]
+struct RawIngress {
+  #[json("metadata")]
+  metadata: Option<RawMetadata>,
+  #[json("status")]
+  status: Option<RawIngressStatus>,
+}
+
+#[json]
+struct RawIngressList {
+  #[json("items")]
+  items: Option<Slice<RawIngress>>,
+}
+
+// ------------------------------------------------------------- domain types
+
+#[json]
+struct Metadata {
+  #[json("name")]
+  name: string,
+  #[json("uid")]
+  uid: string,
+  #[json("resourceVersion")]
+  resource_version: string,
+  #[json("creationTimestamp")]
+  creation_timestamp: Option<time.Time>,
+  #[json("deletionTimestamp")]
+  deletion_timestamp: Option<time.Time>,
+  #[json("annotations")]
+  annotations: Option<Map<string, string>>,
+}
+
+#[json]
+struct ServicePort {
+  #[json("port")]
+  port: int,
+  #[json("protocol")]
+  protocol: string,
+}
+
+#[json]
+struct ServiceSpec {
+  #[json("type")]
+  svc_type: string,
+  #[json("clusterIP")]
+  cluster_ip: string,
+  #[json("selector")]
+  selector: Option<Map<string, string>>,
+  #[json("ports")]
+  ports: Option<Slice<ServicePort>>,
+}
+
+#[json]
+struct Service {
+  #[json("metadata")]
+  metadata: Metadata,
+  #[json("spec")]
+  spec: ServiceSpec,
+}
+
+fn metadata_from_raw(raw: RawMetadata) -> Option<Metadata> {
+  Some(
+    Metadata {
+      name: raw.name?,
+      uid: raw.uid?,
+      resource_version: raw.resource_version?,
+      creation_timestamp: raw.creation_timestamp,
+      deletion_timestamp: raw.deletion_timestamp,
+      annotations: raw.annotations,
+    },
+  )
+}
+
+fn service_from_raw(raw: RawService) -> Option<Service> {
+  let metadata = metadata_from_raw(raw.metadata?)?
+  let raw_spec = raw.spec?
+  let ports = match raw_spec.ports {
+    Some(list) => {
+      let mut out: mut Slice<ServicePort> = []
+      for p in list {
+        match (p.port, p.protocol) {
+          (Some(port), Some(protocol)) => {
+            out = out.append(ServicePort { port, protocol })
+          },
+          _ => (),
+        }
+      }
+      Some(out)
+    },
+    None => None,
+  }
+  Some(
+    Service {
+      metadata,
+      spec: ServiceSpec {
+        svc_type: raw_spec.svc_type?,
+        cluster_ip: raw_spec.cluster_ip?,
+        selector: raw_spec.selector,
+        ports,
+      },
+    },
+  )
+}
+
+// A grant covers a live Service. Bind its UID and resourceVersion so even
+// changing the selector and then restoring it requires a fresh approval.
+#[json]
+struct Publication {
+  #[json("Name")]
+  name: string,
+  #[json("Host")]
+  host: string,
+  #[json("Service")]
+  service: string,
+  #[json("UID")]
+  uid: string,
+  #[json("Revision")]
+  revision: string,
+  #[json("IP")]
+  ip: string,
+  #[json("Port")]
+  port: int,
+  #[json("Expires")]
+  expires: time.Time,
+}
+
+fn publication_from_raw(raw: RawPublication) -> Option<Publication> {
+  Some(
+    Publication {
+      name: raw.name?,
+      host: raw.host?,
+      service: raw.service?,
+      uid: raw.uid?,
+      revision: raw.revision?,
+      ip: raw.ip?,
+      port: raw.port?,
+      expires: raw.expires?,
+    },
+  )
+}
+
+// A live Service resolved for a potential publication.
+struct Target {
+  service: string,
+  uid: string,
+  revision: string,
+  ip: string,
+  port: int,
+  expires: time.Time,
+}
+
+#[json]
+struct LBEntry {
+  #[json("hostname")]
+  hostname: string,
+}
+
+#[json]
+struct LBStatus {
+  #[json("ingress")]
+  ingress: Option<Slice<LBEntry>>,
+}
+
+#[json]
+struct IngressStatus {
+  #[json("loadBalancer")]
+  load_balancer: Option<LBStatus>,
+}
+
+#[json]
+struct Ingress {
+  #[json("metadata")]
+  metadata: Metadata,
+  #[json("status")]
+  status: Option<IngressStatus>,
+}
+
+#[json]
+struct IngressList {
+  #[json("items")]
+  items: Slice<Ingress>,
+}
+
+fn ingress_from_raw(raw: RawIngress) -> Option<Ingress> {
+  let metadata = metadata_from_raw(raw.metadata?)?
+  let mut status: Option<IngressStatus> = None
+  if let Some(raw_status) = raw.status {
+    if let Some(raw_lb) = raw_status.load_balancer {
+      let mut entries: mut Slice<LBEntry> = []
+      if let Some(raw_entries) = raw_lb.ingress {
+        for entry in raw_entries {
+          // Preserve hostname-less entries: readiness counts them, so
+          // dropping them would let a mixed status pass as ready.
+          let hostname = entry.hostname.unwrap_or("")
+          entries = entries.append(LBEntry { hostname })
+        }
+      }
+      status = Some(
+        IngressStatus {
+          load_balancer: Some(LBStatus { ingress: Some(entries) }),
+        },
+      )
+    }
+  }
+  Some(Ingress { metadata, status })
+}
+
+#[json]
+struct TlsHosts {
+  #[json("hosts")]
+  hosts: Slice<string>,
+}
+
+#[json]
+struct IngressBackendPort {
+  #[json("number")]
+  number: int,
+}
+
+#[json]
+struct BackendService {
+  #[json("name")]
+  name: string,
+  #[json("port")]
+  port: IngressBackendPort,
+}
+
+#[json]
+struct DefaultBackend {
+  #[json("service")]
+  service: BackendService,
+}
+
+#[json]
+struct CreateSpec {
+  #[json("ingressClassName")]
+  ingress_class_name: string,
+  #[json("tls")]
+  tls: Slice<TlsHosts>,
+  #[json("defaultBackend")]
+  default_backend: DefaultBackend,
+}
+
+#[json]
+struct CreateMetadata {
+  #[json("name")]
+  name: string,
+  #[json("annotations")]
+  annotations: Map<string, string>,
+}
+
+#[json]
+struct CreateIngress {
+  #[json("apiVersion")]
+  api_version: string,
+  #[json("kind")]
+  kind: string,
+  #[json("metadata")]
+  metadata: CreateMetadata,
+  #[json("spec")]
+  spec: CreateSpec,
+}
+
+#[json]
+struct DeletePreconditions {
+  #[json("uid")]
+  uid: string,
+}
+
+#[json]
+struct DeleteOptions {
+  #[json("preconditions")]
+  preconditions: DeletePreconditions,
+}
+
+#[json]
+struct PreviewSummary {
+  #[json("name")]
+  name: string,
+  #[json("service")]
+  service: string,
+  #[json("port")]
+  port: int,
+  #[json("url")]
+  url: string,
+  #[json("expires")]
+  expires: time.Time,
+  #[json("provisioned")]
+  provisioned: bool,
+}
+
+#[json]
+struct Input {
+  #[json("service")]
+  service: Option<string>,
+  #[json("name")]
+  name: Option<string>,
+  #[json("port")]
+  port: Option<int>,
+  #[json("hours")]
+  hours: Option<int>,
+  #[json("approved")]
+  approved: Option<RawPublication>,
+}
+
+// ------------------------------------------------------------------- cluster
+
+struct Cluster {
+  base: string,
+  domain: string,
+  client: mut Ref<http.Client>,
+  token_path: string,
+  token_value: Option<string>,
+  missing: error,
+  service_name_re: Ref<regexp.Regexp>,
+  public_name_re: Ref<regexp.Regexp>,
+}
+
+fn new_cluster(
+  base: string,
+  domain: string,
+  client: mut Ref<http.Client>,
+  token_path: string,
+  token_value: Option<string>,
+) -> Cluster {
+  Cluster {
+    base,
+    domain,
+    client,
+    token_path,
+    token_value,
+    missing: errors.New("not found"),
+    service_name_re: regexp.MustCompile("^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$"),
+    public_name_re: regexp.MustCompile("^oc-[a-f0-9]{24}$"),
+  }
+}
+
+fn in_cluster() -> Result<Cluster, error> {
+  let mut pool = x509.NewCertPool()
+  let ca = match os.ReadFile(IDENTITY + "ca.crt") {
+    Ok(data) => data,
+    Err(_) => return Err(errors.New("missing Kubernetes CA")),
+  }
+  if !pool.AppendCertsFromPEM(ca) {
+    return Err(errors.New("missing Kubernetes CA"))
+  }
+  let host = net.JoinHostPort(
+    os.Getenv("KUBERNETES_SERVICE_HOST"),
+    os.Getenv("KUBERNETES_SERVICE_PORT"),
+  )
+  let domain = strings.TrimSuffix(os.Getenv("TAILNET_DOMAIN"), ".")
+  let tailnet_re = regexp.MustCompile("^[a-z0-9-]+\\.ts\\.net$")
+  if !tailnet_re.MatchString(domain) {
+    return Err(errors.New("invalid tailnet domain"))
+  }
+  let mut client = &http.Client {
+    Transport: Some(
+      &http.Transport {
+        TLSClientConfig: Some(&tls.Config { RootCAs: Some(pool), .. }),
+        ..,
+      },
+    ),
+    CheckRedirect: Some(|_, _| Err(http.ErrUseLastResponse)),
+    Timeout: 4 * time.Second,
+    ..,
+  }
+  Ok(new_cluster("https://" + host, domain, client, IDENTITY + "token", None))
+}
+
+fn header_get(req: mut Ref<http.Request>, name: string) -> string {
+  req.Header.map_or("", |header| header.Get(name))
+}
+
+fn header_set(req: mut Ref<http.Request>, name: string, value: string) {
+  let mut header = req.Header.unwrap_or_else(|| http.Header(Map.new()))
+  header.Set(name, value)
+  req.Header = Some(header)
+}
+
+impl Cluster {
+  fn token(self) -> Result<mut Slice<byte>, error> {
+    match self.token_value {
+      Some(value) => Ok(value.bytes()),
+      None => os.ReadFile(self.token_path),
+    }
+  }
+
+  fn is_missing(self, err: error) -> bool {
+    errors.Is(err, self.missing)
+  }
+
+  fn call_raw(
+    self,
+    ctx: context.Context,
+    method: string,
+    path: string,
+    body: Option<mut Slice<byte>>,
+  ) -> Result<Slice<byte>, error> {
+    let reader = body.map(|data| byteio.NewBuffer(data) as io.Reader)
+    let mut req = http
+      .NewRequestWithContext(ctx, method, self.base + path, reader)
+      .map_err(|_| errors.New("request failed"))?
+    let token = self.token()?
+    header_set(
+      req,
+      "Authorization",
+      "Bearer " + strings.TrimSpace(token as string),
+    )
+    header_set(req, "Content-Type", "application/json")
+    let resp = self.client.Do(req)?
+    let data: Slice<byte> = match resp.Body {
+      Some(resp_body) => {
+        let read = match io.ReadAll(io.LimitReader(
+          resp_body,
+          MAX_RESPONSE_BYTES,
+        )) {
+          Ok(read) => read,
+          Err(err) => {
+            let _ = resp_body.Close()
+            return Err(err)
+          },
+          Partial.Both(_, err) => {
+            let _ = resp_body.Close()
+            return Err(err)
+          },
+        }
+        let _ = resp_body.Close()
+        read
+      },
+      None => [],
+    }
+    if resp.StatusCode == 404 { return Err(self.missing) }
+    if resp.StatusCode / 100 != 2 {
+      return Err(errors.New(f"Kubernetes status {resp.StatusCode}"))
+    }
+    Ok(data)
+  }
+
+  fn get_service(
+    self,
+    ctx: context.Context,
+    name: string,
+  ) -> Result<Service, error> {
+    let data = self.call_raw(ctx, "GET", SERVICES + name, None)?
+    let mut raw = RawService { .. }
+    json.Unmarshal(data, &raw)?
+    service_from_raw(raw).ok_or(self.missing)
+  }
+
+  fn resolve(
+    self,
+    ctx: context.Context,
+    name: string,
+    port: int,
+  ) -> Result<Target, error> {
+    if !self.service_name_re.MatchString(name) || port < 1 || port > 65535 {
+      return Err(self.missing)
+    }
+    let svc = self.get_service(ctx, name)?
+    let m = svc.metadata
+    let spec = svc.spec
+    let created = match m.creation_timestamp {
+      Some(created) => created,
+      None => return Err(self.missing),
+    }
+    let has_selector = spec.selector.map_or(
+      false,
+      |selector| selector.length() > 0,
+    )
+    let net.IP(v4) = net.ParseIP(spec.cluster_ip).To4()
+    if m.name != name || m.uid == "" || m.resource_version == "" || m.deletion_timestamp.is_some() || spec.svc_type != "ClusterIP" || !has_selector || v4.length() != 4 || !strings.HasPrefix(
+      spec.cluster_ip,
+      "10.43.",
+    ) {
+      return Err(self.missing)
+    }
+    let ports = spec.ports.unwrap_or_else(|| [])
+    for p in ports {
+      if p.port == port && p.protocol == "TCP" {
+        return Ok(
+          Target {
+            service: name,
+            uid: m.uid,
+            revision: m.resource_version,
+            ip: spec.cluster_ip,
+            port,
+            expires: created.Add(24 * time.Hour),
+          },
+        )
+      }
+    }
+    Err(self.missing)
+  }
+
+  fn valid(self, ctx: context.Context, p: Publication) -> Result<(), error> {
+    if !self.public_name_re.MatchString(p.name) || p.host != p.name + "." + self.domain || !time
+      .Now()
+      .Before(p.expires) {
+      return Err(self.missing)
+    }
+    let current = self.resolve(ctx, p.service, p.port)?
+    if p.expires.After(current.expires) || current.uid != p.uid || current.ip != p.ip || current.revision != p.revision {
+      return Err(self.missing)
+    }
+    Ok(())
+  }
+
+  fn list(self, ctx: context.Context) -> Result<Slice<Ingress>, error> {
+    let data = self.call_raw(ctx, "GET", INGRESSES, None)?
+    let mut raw = RawIngressList { .. }
+    match json.Unmarshal(data, &raw) {
+      Ok(_) => {
+        let mut out: mut Slice<Ingress> = []
+        let items = raw.items.unwrap_or_else(|| [])
+        for item in items {
+          if let Some(ingress) = ingress_from_raw(item) {
+            out = out.append(ingress)
+          }
+        }
+        Ok(out)
+      },
+      Err(err) => Err(err),
+    }
+  }
+
+  fn create(self, ctx: context.Context, p: Publication) -> Result<(), error> {
+    self.valid(ctx, p)?
+    let record = json.Marshal(p).map_err(|_| errors.New("encoding failed"))?
+    let mut annotations = Map.new<string, string>()
+    annotations["tailscale.com/funnel"] = "true"
+    annotations["tailscale.com/tags"] = "tag:opencode-funnel"
+    annotations[RECORD_KEY] = record as string
+    let obj = CreateIngress {
+      api_version: "networking.k8s.io/v1",
+      kind: "Ingress",
+      metadata: CreateMetadata { name: p.name, annotations },
+      spec: CreateSpec {
+        ingress_class_name: "tailscale",
+        tls: [TlsHosts { hosts: [p.name] }],
+        default_backend: DefaultBackend {
+          service: BackendService {
+            name: "preview-relay",
+            port: IngressBackendPort { number: 80 },
+          },
+        },
+      },
+    }
+    let mut body = json.Marshal(obj).map_err(|_| errors.New("encoding failed"))?
+    let _ = self.call_raw(ctx, "POST", INGRESSES, Some(body))?
+    Ok(())
+  }
+
+  fn remove(self, ctx: context.Context, i: Ingress) -> Result<(), error> {
+    let p = match i.publication(self) {
+      Some(p) => p,
+      None => return Err(self.missing),
+    }
+    let mut body = json
+      .Marshal(
+        DeleteOptions {
+          preconditions: DeletePreconditions { uid: i.metadata.uid },
+        },
+      )
+      .map_err(|_| errors.New("encoding failed"))?
+    let _ = self.call_raw(ctx, "DELETE", INGRESSES + "/" + p.name, Some(body))?
+    Ok(())
+  }
+
+  fn prepare(
+    self,
+    ctx: context.Context,
+    service: string,
+    port: int,
+    hours: int,
+  ) -> Result<Publication, error> {
+    if hours < 1 || hours > 24 { return Err(self.missing) }
+    let target = self.resolve(ctx, service, port)?
+    let now = time.Now().UTC()
+    let mut expires = target.expires
+    let end = now.Add(time.Duration(hours as int64) * time.Hour)
+    if end.Before(expires) { expires = end }
+    expires = expires.Truncate(time.Second)
+    if !expires.After(now.Add(time.Minute)) {
+      return Err(errors.New("service near expiry"))
+    }
+    let mut nonce: mut Slice<byte> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let _ = rand.Read(nonce[..])
+    let name = fmt.Sprintf("oc-%x", nonce)
+    Ok(
+      Publication {
+        name,
+        host: name + "." + self.domain,
+        service: target.service,
+        uid: target.uid,
+        revision: target.revision,
+        ip: target.ip,
+        port: target.port,
+        expires,
+      },
+    )
+  }
+
+  fn previews(
+    self,
+    ctx: context.Context,
+  ) -> Result<Slice<PreviewSummary>, error> {
+    let items = self.list(ctx)?
+    let mut out: mut Slice<PreviewSummary> = []
+    for i in items {
+      let p = match i.publication(self) {
+        Some(p) => p,
+        None => continue,
+      }
+      if i.metadata.deletion_timestamp.is_some() || !time
+        .Now()
+        .Before(p.expires) {
+        continue
+      }
+      out = out.append(
+        PreviewSummary {
+          name: p.name,
+          service: p.service,
+          port: p.port,
+          url: "https://" + p.host,
+          expires: p.expires,
+          provisioned: i.ready(p),
+        },
+      )
+    }
+    Ok(out)
+  }
+
+  fn revoke(self, ctx: context.Context, name: string) -> Result<(), error> {
+    if !self.public_name_re.MatchString(name) { return Err(self.missing) }
+    let items = self.list(ctx)?
+    for i in items {
+      if i.metadata.name == name { return self.remove(ctx, i) }
+    }
+    Err(self.missing)
+  }
+
+  fn reap(self, ctx: context.Context) {
+    let items = match self.list(ctx) {
+      Ok(items) => items,
+      Err(_) => {
+        log.Print("preview cleanup: list failed")
+        return
+      },
+    }
+    for i in items {
+      let p = match i.publication(self) {
+        Some(p) => p,
+        None => continue,
+      }
+      if i.metadata.deletion_timestamp.is_some() { continue }
+      let invalid = match self.valid(ctx, p) {
+        Ok(_) => false,
+        Err(err) => self.is_missing(err),
+      }
+      if invalid {
+        match self.remove(ctx, i) {
+          Ok(_) => log.Printf("expired or replaced name=%s", p.name),
+          Err(_) => log.Printf("cleanup failed name=%s", p.name),
+        }
+      }
+    }
+  }
+}
+
+impl Ingress {
+  fn publication(self, c: Cluster) -> Option<Publication> {
+    let annotations = self.metadata.annotations?
+    let record = annotations.get(RECORD_KEY)?
+    let mut raw = RawPublication { .. }
+    if let Err(_) = json.Unmarshal(record.bytes(), &raw) { return None }
+    let p = publication_from_raw(raw)?
+    if c.public_name_re.MatchString(p.name) && p.name == self.metadata.name && self.metadata.uid != "" {
+      Some(p)
+    } else {
+      None
+    }
+  }
+
+  fn ready(self, p: Publication) -> bool {
+    if self.metadata.deletion_timestamp.is_some() { return false }
+    let mut entries: Slice<LBEntry> = []
+    if let Some(status) = self.status {
+      if let Some(lb) = status.load_balancer {
+        if let Some(found) = lb.ingress { entries = found }
+      }
+    }
+    entries.length() == 1 &&
+    strings.TrimSuffix(entries[0].hostname, ".") == p.host
+  }
+}
+
+// --------------------------------------------------------------------- relay
+
+// Separate process and read-only identity. No Kubernetes lookups triggered by
+// public traffic. Refresh short leases; a stuck API fails closed.
+struct Route { publication: Publication, until: time.Time }
+
+struct Relay { mu: sync.RWMutex, routes: mut Map<string, Route> }
+
+fn refresh(relay: mut Ref<Relay>, ctx: context.Context, c: Cluster) {
+  let until = time.Now().Add(8 * time.Second)
+  let mut next = Map.new<string, Route>()
+  let items = c
+    .list(ctx)
+    .unwrap_or_else(|_| {
+      log.Print("relay: cannot refresh previews")
+      let empty: Slice<Ingress> = []
+      empty
+    })
+  for i in items {
+    let p = match i.publication(c) {
+      Some(p) => p,
+      None => continue,
+    }
+    let valid = c.valid(ctx, p).is_ok()
+    if i.ready(p) && valid { next[p.host] = Route { publication: p, until } }
+  }
+  relay.mu.Lock()
+  relay.routes = next
+  relay.mu.Unlock()
+}
+
+fn serve_relay(
+  relay: mut Ref<Relay>,
+  writer: http.ResponseWriter,
+  req: mut Ref<http.Request>,
+) {
+  let host = strings.TrimSuffix(strings.ToLower(req.Host), ":443")
+  relay.mu.RLock()
+  let found = relay.routes.get(host)
+  relay.mu.RUnlock()
+  let route = match found {
+    Some(route) => route,
+    None => {
+      http.NotFound(writer, req)
+      return
+    },
+  }
+  if !time.Now().Before(route.until) || !time
+    .Now()
+    .Before(route.publication.expires) || req.Method == "CONNECT" || header_get(
+    req,
+    "Upgrade",
+  ) != "" {
+    http.NotFound(writer, req)
+    return
+  }
+  // Bound existing requests too. Do not allow upgraded or hijacked streams
+  // to outlive a lease. The relay is for HTTP previews only.
+  let deadline = if route.publication.expires.Before(route.until) {
+    route.publication.expires
+  } else {
+    route.until
+  }
+  let (ctx, cancel) = context.WithDeadline(req.Context(), deadline)
+  defer cancel()
+  let proxy = &httputil.ReverseProxy {
+    Rewrite: Some(|p| {
+      p.SetURL(
+        &url.URL {
+          Scheme: "http",
+          Host: net.JoinHostPort(
+            route.publication.ip,
+            strconv.Itoa(route.publication.port),
+          ),
+          ..,
+        },
+      )
+      let Some(out) = p.Out else {
+        return
+      }
+      out.Host = host
+      let Some(header) = out.Header else {
+        return
+      }
+      let mut header = header
+      let by_name: Map<string, Slice<string>> = header
+      for name in slices.Collect(maps.Keys(by_name)) {
+        if strings.HasPrefix(strings.ToLower(name), "tailscale-") {
+          header.Del(name)
+        }
+      }
+      header.Set("X-Forwarded-Proto", "https")
+    }),
+    Transport: Some(&http.Transport { DisableKeepAlives: true, .. }),
+    ErrorLog: Some(log.New(io.Discard, "", 0)),
+    ..,
+  }
+  proxy.ServeHTTP(writer, req.WithContext(ctx))
+}
+
+fn relay_handler(c: Cluster) -> http.HandlerFunc {
+  let mut relay = &Relay {
+    mu: sync.RWMutex {},
+    routes: Map.new<string, Route>(),
+  }
+  let mut relay_ref = relay
+  task {
+    loop {
+      let (ctx, cancel) = context.WithTimeout(
+        context.Background(),
+        4 * time.Second,
+      )
+      refresh(relay_ref, ctx, c)
+      cancel()
+      time.Sleep(2 * time.Second)
+    }
+  }
+  http.HandlerFunc(|writer, request| serve_relay(relay_ref, writer, request))
+}
+
+// ---------------------------------------------------------------------- main
+
+fn serve(addr: string, handler: http.HandlerFunc) {
+  let mut server = &http.Server {
+    Addr: addr,
+    Handler: Some(handler),
+    ReadTimeout: 15 * time.Second,
+    WriteTimeout: 20 * time.Second,
+    IdleTimeout: 30 * time.Second,
+    ErrorLog: Some(log.New(io.Discard, "", 0)),
+    ..,
+  }
+  log.Fatal(server.ListenAndServe())
+}
+
+fn decode_input(reader: io.Reader) -> Result<Input, error> {
+  let mut input = Input { .. }
+  match json.NewDecoder(io.LimitReader(reader, 8192)).Decode(&input) {
+    Ok(_) => Ok(input),
+    Err(err) => Err(err),
+  }
+}
+
+fn print_encoded(data: mut Slice<byte>) {
+  let _ = fmt.Println(data as string)
+}
+
+fn main() {
+  let c = match in_cluster() {
+    Ok(c) => c,
+    Err(err) => {
+      log.Fatal(err)
+    },
+  }
+
+  if os.Args.length() == 1 {
+    serve(":8080", relay_handler(c))
+    return
+  }
+  let (ctx, cancel) = context.WithTimeout(
+    context.Background(),
+    10 * time.Second,
+  )
+  defer cancel()
+  let input = match decode_input(os.Stdin) {
+    Ok(input) => input,
+    Err(err) => {
+      log.Fatal(err)
+    },
+  }
+  match os.Args[1] {
+    "prepare" => {
+      let result = match (input.service, input.port, input.hours) {
+        (Some(service), Some(port), Some(hours)) => c.prepare(
+          ctx,
+          service,
+          port,
+          hours,
+        ),
+        _ => Err(c.missing),
+      }
+      match result {
+        Ok(p) => match json.Marshal(p) {
+          Ok(data) => print_encoded(data),
+          Err(err) => log.Fatal(err),
+        },
+        Err(err) => log.Fatal(err),
+      }
+    },
+    "create" => {
+      let result = match input.approved {
+        Some(raw) => match publication_from_raw(raw) {
+          Some(p) => c.create(ctx, p),
+          None => Err(c.missing),
+        },
+        None => Err(c.missing),
+      }
+      match result {
+        Ok(_) => {
+          let _ = fmt.Println("null")
+        },
+        Err(err) => log.Fatal(err),
+      }
+    },
+    "list" => match c.previews(ctx) {
+      Ok(items) => match json.Marshal(items) {
+        Ok(data) => print_encoded(data),
+        Err(err) => log.Fatal(err),
+      },
+      Err(err) => log.Fatal(err),
+    },
+    "revoke" => {
+      let result = match input.name {
+        Some(name) => c.revoke(ctx, name),
+        None => Err(c.missing),
+      }
+      match result {
+        Ok(_) => {
+          let _ = fmt.Println("null")
+        },
+        Err(err) => log.Fatal(err),
+      }
+    },
+    "reap" => {
+      c.reap(ctx)
+      let _ = fmt.Println("null")
+    },
+    _ => log.Fatal("unknown operation"),
+  }
+}

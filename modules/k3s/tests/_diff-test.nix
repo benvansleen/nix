@@ -101,9 +101,12 @@ pkgs.runCommand "deployment-diff-test" { } ''
   check_pruning() {
     grep -Fx -- '--prune --selector apps.nixidy.dev/namespaces=k3s --prune-allowlist core/v1/Namespace' calls
     local expected='--prune --selector apps.nixidy.dev/manifests=k3s'
-    for kind in core/v1/{ConfigMap,PersistentVolumeClaim,Pod,ReplicationController,Secret,Service} \
+    for kind in core/v1/{ConfigMap,PersistentVolumeClaim,Pod,ReplicationController,Secret,Service,ServiceAccount} \
       batch/v1/{Job,CronJob} networking.k8s.io/v1/Ingress \
-      apps/v1/{DaemonSet,Deployment,ReplicaSet,StatefulSet} core/v1/{Namespace,PersistentVolume}; do
+      apps/v1/{DaemonSet,Deployment,ReplicaSet,StatefulSet} core/v1/{Namespace,PersistentVolume} \
+      rbac.authorization.k8s.io/v1/{Role,RoleBinding,ClusterRole,ClusterRoleBinding} \
+      networking.k8s.io/v1/NetworkPolicy \
+      gateway.networking.k8s.io/v1/HTTPRoute; do
       expected+=" --prune-allowlist $kind"
     done
     grep -Fx -- "$expected" calls

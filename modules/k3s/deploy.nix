@@ -67,6 +67,7 @@ in
               lib.makeBinPath (
                 with pkgs;
                 [
+                  curl
                   git
                   openssh
                   kubectl
@@ -76,6 +77,7 @@ in
               )
             }:$PATH
             export K3S_DEPLOY_SERVER=${lib.escapeShellArg server}
+            export K3S_WORKSPACE_HOME=${lib.escapeShellArg self.constants.users.ben.home}
             export K3S_DEPLOY_NODES=${lib.escapeShellArg (lib.concatStringsSep "," (builtins.attrNames hosts))}
             export K3S_DEPLOY_KEEP=${toString generationsToKeep}
             exec ${lib.getExe python} -B ${source}/deploy.py ${

@@ -1,0 +1,591 @@
+import "go:context"
+import "go:encoding/json"
+import "go:fmt"
+import "go:io"
+import "go:maps"
+import "go:net"
+import "go:net/http"
+import "go:net/http/httptest"
+import "go:slices"
+import "go:strconv"
+import "go:strings"
+import "go:sync"
+import "go:time"
+
+// ------------------------------------------------------------- relay serving
+
+struct ErrBox { errs: mut Slice<string> }
+
+struct RelayCase {
+  host: string,
+  until: time.Time,
+  expires: time.Time,
+  status: int,
+}
+
+fn split_host_port(addr: string) -> (string, int) {
+  net
+    .SplitHostPort(addr)
+    .map_or_else(|_| ("", 0), |pair| {
+      let (ip, port_text) = pair
+      (ip, strconv.Atoi(port_text).unwrap_or(0))
+    })
+}
+
+#[test]
+fn relay_http() {
+  let host = "oc-0123456789abcdef01234567.example.ts.net"
+  let mut box = &ErrBox { errs: [] }
+  let target = httptest.NewServer(Some(http.HandlerFunc(|writer, request| {
+    let path = request.URL.map_or("", |url| url.Path)
+    if request.Host != host || path != "/app" || header_get(
+      request,
+      "Tailscale-User-Login",
+    ) != "" || header_get(request, "X-Forwarded-Proto") != "https" {
+      box.errs = box.errs.append("unexpected request forwarded")
+    }
+    let _ = io.WriteString(writer, "ok")
+  })))
+  let target_addr = target.Listener.map_or("", |listener| listener
+    .Addr()
+    .map_or("", |addr| addr.String()))
+  let (ip, port) = split_host_port(target_addr)
+  let future = time.Now().Add(time.Minute)
+  let past = time.Now().Add(-time.Minute)
+  let cases = [
+    RelayCase { host, until: future, expires: future, status: 200 },
+    RelayCase {
+      host: host + ":443",
+      until: future,
+      expires: future,
+      status: 200,
+    },
+    RelayCase {
+      host: "unknown.example.ts.net",
+      until: future,
+      expires: future,
+      status: 404,
+    },
+    RelayCase { host, until: past, expires: future, status: 404 },
+    RelayCase { host, until: future, expires: past, status: 404 },
+  ]
+  for tc in cases {
+    let mut routes = Map.new<string, Route>()
+    routes[host] = Route {
+      publication: Publication {
+        name: "oc-0123456789abcdef01234567",
+        host: "oc-0123456789abcdef01234567.example.ts.net",
+        service: "demo",
+        uid: "uid",
+        revision: "1",
+        ip,
+        port,
+        expires: tc.expires,
+      },
+      until: tc.until,
+    }
+    let mut relay = &Relay { mu: sync.RWMutex {}, routes }
+    let mut req = httptest.NewRequest("GET", "http://" + tc.host + "/app", None)
+    header_set(req, "Tailscale-User-Login", "private")
+    let mut rec = httptest.NewRecorder()
+    serve_relay(relay, rec, req)
+    assert rec.Code == tc.status
+    if tc.status == 200 {
+      assert rec.Body.map_or("", |body| body.String()) == "ok"
+    }
+  }
+  assert box.errs.is_empty()
+}
+
+// ------------------------------------------------------------ fake cluster API
+
+#[json]
+struct RawCreateMetadata {
+  #[json("name")]
+  name: Option<string>,
+  #[json("annotations")]
+  annotations: Option<Map<string, string>>,
+}
+
+#[json]
+struct RawTlsHosts {
+  #[json("hosts")]
+  hosts: Option<Slice<string>>,
+}
+
+#[json]
+struct RawBackendPort {
+  #[json("number")]
+  number: Option<int>,
+}
+
+#[json]
+struct RawBackendService {
+  #[json("name")]
+  name: Option<string>,
+  #[json("port")]
+  port: Option<RawBackendPort>,
+}
+
+#[json]
+struct RawDefaultBackend {
+  #[json("service")]
+  service: Option<RawBackendService>,
+}
+
+#[json]
+struct RawCreateSpec {
+  #[json("ingressClassName")]
+  ingress_class_name: Option<string>,
+  #[json("tls")]
+  tls: Option<Slice<RawTlsHosts>>,
+  #[json("defaultBackend")]
+  default_backend: Option<RawDefaultBackend>,
+}
+
+#[json]
+struct RawCreateIngress {
+  #[json("metadata")]
+  metadata: Option<RawCreateMetadata>,
+  #[json("spec")]
+  spec: Option<RawCreateSpec>,
+}
+
+#[json]
+struct RawPreconditions {
+  #[json("uid")]
+  uid: Option<string>,
+}
+
+#[json]
+struct RawDeleteOptions {
+  #[json("preconditions")]
+  preconditions: Option<RawPreconditions>,
+}
+
+#[json]
+struct ServiceOut {
+  #[json("metadata")]
+  metadata: MetadataOut,
+  #[json("spec")]
+  spec: ServiceSpecOut,
+}
+
+#[json]
+struct MetadataOut {
+  #[json("name")]
+  name: string,
+  #[json("uid")]
+  uid: string,
+  #[json("resourceVersion")]
+  resource_version: string,
+  #[json("creationTimestamp")]
+  creation_timestamp: time.Time,
+}
+
+#[json]
+struct ServicePortOut {
+  #[json("port")]
+  port: int,
+  #[json("protocol")]
+  protocol: string,
+}
+
+#[json]
+struct ServiceSpecOut {
+  #[json("type")]
+  svc_type: string,
+  #[json("clusterIP")]
+  cluster_ip: string,
+  #[json("selector")]
+  selector: Map<string, string>,
+  #[json("ports")]
+  ports: Slice<ServicePortOut>,
+}
+
+struct Fixture {
+  mu: sync.Mutex,
+  objects: mut Map<string, Ingress>,
+  revision: string,
+  created: int,
+  errs: mut Slice<string>,
+  server: Option<mut Ref<httptest.Server>>,
+}
+
+fn read_body(req: mut Ref<http.Request>) -> mut Slice<byte> {
+  req.Body.map_or_else(|| [], |body| io.ReadAll(body).unwrap_or_else(|_| []))
+}
+
+fn setup_fixture() -> (mut Ref<Fixture>, Cluster) {
+  let mut f = &Fixture {
+    mu: sync.Mutex {},
+    objects: Map.new<string, Ingress>(),
+    revision: "1",
+    created: 0,
+    errs: [],
+    server: None,
+  }
+  let handler = http.HandlerFunc(|writer, request| {
+    f.mu.Lock()
+    defer f.mu.Unlock()
+    if header_get(request, "Authorization") != "Bearer test" {
+      f.errs = f.errs.append("wrong cluster auth")
+    }
+    let method = request.Method
+    let path = request.URL.map_or("", |url| url.Path)
+    if method == "GET" && path == SERVICES + "demo" {
+      let mut selector = Map.new<string, string>()
+      selector["run"] = "demo"
+      let svc = ServiceOut {
+        metadata: MetadataOut {
+          name: "demo",
+          uid: "uid",
+          resource_version: f.revision,
+          creation_timestamp: time.Now().UTC().Add(-time.Hour),
+        },
+        spec: ServiceSpecOut {
+          svc_type: "ClusterIP",
+          cluster_ip: "10.43.1.2",
+          selector,
+          ports: [ServicePortOut { port: 80, protocol: "TCP" }],
+        },
+      }
+      match json.Marshal(svc) {
+        Ok(data) => {
+          let _ = writer.Write(data)
+        },
+        Err(_) => f.errs = f.errs.append("bad service"),
+      }
+    } else if method == "POST" && path == INGRESSES {
+      let mut raw = RawCreateIngress { .. }
+      if let Err(_) = json.Unmarshal(read_body(request), &raw) {
+        f.errs = f.errs.append("bad ingress")
+        return
+      }
+      let meta = raw.metadata.unwrap_or_else(|| RawCreateMetadata { .. })
+      let spec = raw.spec.unwrap_or_else(|| RawCreateSpec { .. })
+      let name = meta.name.unwrap_or("")
+      let annotations = meta.annotations.unwrap_or_else(
+        || Map.new<string, string>(),
+      )
+      let funnel = annotations.get("tailscale.com/funnel").unwrap_or("")
+      let tags = annotations.get("tailscale.com/tags").unwrap_or("")
+      let mut tls_ok = false
+      if let Some(tls) = spec.tls {
+        if tls.length() == 1 {
+          if let Some(hosts) = tls[0].hosts {
+            tls_ok = hosts.length() == 1 && hosts[0] == name
+          }
+        }
+      }
+      let backend_name = spec.default_backend.map_or("", |b| b.service.map_or(
+        "",
+        |s| s.name.unwrap_or(""),
+      ))
+      let backend_port = spec.default_backend.map_or(0, |b| b.service.map_or(
+        0,
+        |s| s.port.map_or(0, |p| p.number.unwrap_or(0)),
+      ))
+      if funnel != "true" || tags != "tag:opencode-funnel" || spec.ingress_class_name.unwrap_or(
+        "",
+      ) != "tailscale" || backend_name != "preview-relay" || backend_port != 80 || !tls_ok {
+        f.errs = f.errs.append("unexpected ingress")
+      }
+      f.objects[name] = Ingress {
+        metadata: Metadata {
+          name,
+          uid: "object",
+          resource_version: "1",
+          creation_timestamp: None,
+          deletion_timestamp: None,
+          annotations: Some(annotations),
+        },
+        status: Some(
+          IngressStatus {
+            load_balancer: Some(
+              LBStatus {
+                ingress: Some([LBEntry { hostname: name + ".example.ts.net" }]),
+              },
+            ),
+          },
+        ),
+      }
+      f.created += 1
+      writer.WriteHeader(201)
+    } else if method == "GET" && path == INGRESSES {
+      let list = IngressList { items: slices.Collect(maps.Values(f.objects)) }
+      match json.Marshal(list) {
+        Ok(data) => {
+          let _ = writer.Write(data)
+        },
+        Err(_) => f.errs = f.errs.append("bad list"),
+      }
+    } else if method == "DELETE" && strings.HasPrefix(path, INGRESSES + "/") {
+      let mut opts = RawDeleteOptions { .. }
+      if let Err(_) = json.Unmarshal(read_body(request), &opts) {
+        f.errs = f.errs.append("bad delete")
+      }
+      let uid_ok = opts.preconditions.map_or(
+        false,
+        |pre| pre.uid.unwrap_or("") == "object",
+      )
+      if !uid_ok { f.errs = f.errs.append("missing UID precondition") }
+      let deleted = strings.TrimPrefix(path, INGRESSES + "/")
+      let mut remaining = Map.new<string, Ingress>()
+      for key in slices.Collect(maps.Keys(f.objects)) {
+        if key != deleted {
+          if let Some(ingress) = f.objects.get(key) { remaining[key] = ingress }
+        }
+      }
+      f.objects = remaining
+    } else {
+      f.errs = f.errs.append(f"unexpected request {method} {path}")
+      writer.WriteHeader(404)
+    }
+  })
+  let mut server = httptest.NewServer(Some(handler))
+  f.server = Some(server)
+  let mut client = server.Client().unwrap_or_else(|| &http.Client { .. })
+  let c = new_cluster(server.URL, "example.ts.net", client, "", Some("test"))
+  (f, c)
+}
+
+fn assert_fixture_clean(t: TestContext, f: mut Ref<Fixture>) {
+  if !f.errs.is_empty() { let _ = fmt.Println(f.errs) }
+  assert f.errs.is_empty()
+}
+
+fn prepare_demo(t: TestContext, k: Cluster) -> Publication {
+  k
+    .prepare(context.Background(), "demo", 80, 1)
+    .unwrap_or_else(|_| {
+      assert false
+      Publication { expires: time.Unix(0, 0), .. }
+    })
+}
+
+#[test]
+fn target_changed_during_approval(t: TestContext) {
+  let (f, k) = setup_fixture()
+  let p = prepare_demo(t, k)
+  f.mu.Lock()
+  f.revision = "2"
+  f.mu.Unlock()
+  assert !k.create(context.Background(), p).is_ok()
+  assert f.created == 0
+  assert_fixture_clean(t, f)
+}
+
+#[test]
+fn relay_lifecycle(t: TestContext) {
+  for mode in ["revoke", "expiry", "revision", "lost API"] {
+    let (f, k) = setup_fixture()
+    let ctx = context.Background()
+    let o = prepare_demo(t, k)
+    assert k.create(ctx, o).is_ok()
+    assert_fixture_clean(t, f)
+    let mut relay = &Relay {
+      mu: sync.RWMutex {},
+      routes: Map.new<string, Route>(),
+    }
+    refresh(relay, ctx, k)
+    let routed = relay.routes
+      .get(o.host)
+      .map_or(false, |route| route.publication.name == o.name)
+    assert routed
+    if mode == "lost API" {
+      let (cancelled, cancel) = context.WithCancel(context.Background())
+      cancel()
+      refresh(relay, cancelled, k)
+      assert relay.routes.get(o.host).is_none()
+      continue
+    }
+    if mode == "revoke" {
+      assert k.revoke(ctx, o.name).is_ok()
+    } else if mode == "revision" {
+      f.mu.Lock()
+      f.revision = "3"
+      f.mu.Unlock()
+    } else if mode == "expiry" {
+      f.mu.Lock()
+      let mut ing = f.objects
+        .get(o.name)
+        .unwrap_or_else(|| {
+          assert false
+          Ingress {
+            metadata: Metadata {
+              name: o.name,
+              uid: "object",
+              resource_version: "1",
+              ..,
+            },
+            status: None,
+          }
+        })
+      let mut changed = o
+      changed.expires = time.Now().Add(-time.Minute)
+      let data = json.Marshal(changed).unwrap_or_else(|_| "".bytes())
+      let mut annotations = ing.metadata.annotations
+        .unwrap_or_else(|| Map.new<string, string>())
+        .clone()
+      annotations[RECORD_KEY] = data as string
+      ing.metadata.annotations = Some(annotations)
+      f.objects[o.name] = ing
+      f.mu.Unlock()
+    }
+    refresh(relay, ctx, k)
+    assert relay.routes.get(o.host).is_none()
+    k.reap(ctx)
+    let remaining = k
+      .list(ctx)
+      .unwrap_or_else(|_| {
+        assert false
+        let empty: Slice<Ingress> = []
+        empty
+      })
+    assert remaining.is_empty()
+    assert_fixture_clean(t, f)
+  }
+}
+
+#[test]
+fn previews_list(t: TestContext) {
+  let (f, k) = setup_fixture()
+  let ctx = context.Background()
+  let o = prepare_demo(t, k)
+  assert k.create(ctx, o).is_ok()
+  let items = k
+    .previews(ctx)
+    .unwrap_or_else(|_| {
+      assert false
+      let empty: Slice<PreviewSummary> = []
+      empty
+    })
+  assert items.length() == 1
+  assert items[0].name == o.name
+  assert items[0].service == "demo"
+  assert items[0].port == 80
+  assert items[0].url == "https://" + o.host
+  assert items[0].expires.Equal(o.expires)
+  assert items[0].provisioned
+  assert_fixture_clean(t, f)
+}
+
+// --------------------------------------------------------------- wire contract
+
+#[test]
+fn publication_json_round_trip() {
+  let expires = time
+    .Parse(time.RFC3339, "2027-01-02T03:04:05Z")
+    .unwrap_or_else(|_| {
+      time.Unix(0, 0)
+    })
+  let p = Publication {
+    name: "oc-0123456789abcdef01234567",
+    host: "oc-0123456789abcdef01234567.example.ts.net",
+    service: "demo",
+    uid: "uid-1",
+    revision: "7",
+    ip: "10.43.1.2",
+    port: 80,
+    expires,
+  }
+  let wire = json.Marshal(p).map_or("", |data| data as string)
+  assert strings.Contains(wire, "\"Name\":\"oc-0123456789abcdef01234567\"")
+  assert strings.Contains(wire, "\"UID\":\"uid-1\"")
+  assert strings.Contains(wire, "\"Expires\":\"2027-01-02T03:04:05Z\"")
+  let mut raw = RawPublication { .. }
+  assert json.Unmarshal(wire.bytes(), &raw).is_ok()
+  let back = publication_from_raw(raw).unwrap_or_else(|| {
+    assert false
+    p
+  })
+  assert back.revision == "7"
+  assert back.expires.Equal(p.expires)
+  // Records written by the previous Go implementation must stay readable.
+  let legacy = "{\"Name\":\"oc-0123456789abcdef01234567\",\"Host\":\"oc-0123456789abcdef01234567.example.ts.net\",\"Service\":\"demo\",\"UID\":\"uid-1\",\"Revision\":\"7\",\"IP\":\"10.43.1.2\",\"Port\":80,\"Expires\":\"2027-01-02T03:04:05Z\"}"
+  let mut raw_old = RawPublication { .. }
+  assert json.Unmarshal(legacy.bytes(), &raw_old).is_ok()
+  let old = publication_from_raw(raw_old).unwrap_or_else(|| {
+    assert false
+    p
+  })
+  assert old.service == "demo" && old.port == 80 && old.ip == "10.43.1.2"
+}
+
+#[test]
+fn input_decoding() {
+  let wire = "{\"service\":\"demo\",\"name\":\"oc-0123456789abcdef01234567\",\"port\":80,\"hours\":2,\"approved\":{\"Name\":\"oc-0123456789abcdef01234567\",\"Host\":\"oc-0123456789abcdef01234567.example.ts.net\",\"Service\":\"demo\",\"UID\":\"uid-1\",\"Revision\":\"7\",\"IP\":\"10.43.1.2\",\"Port\":80,\"Expires\":\"2027-01-02T03:04:05Z\"}}"
+  let input = decode_input(strings.NewReader(wire)).unwrap_or_else(|_| {
+    assert false
+    Input { .. }
+  })
+  assert input.service == Some("demo")
+  assert input.port == Some(80)
+  assert input.hours == Some(2)
+  assert input.name == Some("oc-0123456789abcdef01234567")
+  let approved_ok = input.approved.map_or(false, |raw| publication_from_raw(raw).map_or(
+    false,
+    |p| p.uid == "uid-1" && p.port == 80 && p.service == "demo",
+  ))
+  assert approved_ok
+}
+
+#[test]
+fn ready_rejects_mixed_load_balancer_status() {
+  // A hostname-less entry must count toward readiness (Go parity):
+  // dropping it would let a mixed status pass as ready.
+  let publication = Publication {
+    name: "oc-0123456789abcdef01234567",
+    host: "oc-0123456789abcdef01234567.example.ts.net",
+    service: "demo",
+    uid: "uid",
+    revision: "1",
+    ip: "10.43.1.2",
+    port: 80,
+    expires: time.Unix(0, 0),
+  }
+  for entries in [
+    "[{\"hostname\":\"oc-0123456789abcdef01234567.example.ts.net\"},{}]",
+    "[{}]",
+    "[{\"hostname\":\"other.example.ts.net\"},{\"hostname\":\"oc-0123456789abcdef01234567.example.ts.net\"}]",
+  ] {
+    let wire = "{\"metadata\":{\"name\":\"oc-0123456789abcdef01234567\",\"uid\":\"uid\",\"resourceVersion\":\"1\",\"creationTimestamp\":\"2027-01-01T00:00:00Z\"},\"status\":{\"loadBalancer\":{\"ingress\":" +
+    entries +
+    "}}}"
+    let mut raw = RawIngress { .. }
+    assert json.Unmarshal(wire.bytes(), &raw).is_ok()
+    let ready = match ingress_from_raw(raw) {
+      Some(ingress) => ingress.ready(publication),
+      None => false,
+    }
+    assert !ready
+  }
+  let wire = "{\"metadata\":{\"name\":\"oc-0123456789abcdef01234567\",\"uid\":\"uid\",\"resourceVersion\":\"1\",\"creationTimestamp\":\"2027-01-01T00:00:00Z\"},\"status\":{\"loadBalancer\":{\"ingress\":[{\"hostname\":\"oc-0123456789abcdef01234567.example.ts.net\"}]}}}"
+  let mut raw = RawIngress { .. }
+  assert json.Unmarshal(wire.bytes(), &raw).is_ok()
+  let ready = match ingress_from_raw(raw) {
+    Some(ingress) => ingress.ready(publication),
+    None => false,
+  }
+  assert ready
+}
+
+#[test]
+fn name_validation() {
+  let c = new_cluster(
+    "",
+    "example.ts.net",
+    &http.Client { .. },
+    "",
+    Some("test"),
+  )
+  assert c.service_name_re.MatchString("demo")
+  assert c.service_name_re.MatchString("a")
+  assert !c.service_name_re.MatchString("Demo")
+  assert !c.service_name_re.MatchString("-demo")
+  assert !c.service_name_re.MatchString("demo-")
+  assert c.public_name_re.MatchString("oc-0123456789abcdef01234567")
+  assert !c.public_name_re.MatchString("oc-0123")
+  assert !c.public_name_re.MatchString("oc-0123456789ABCDEF01234567")
+}

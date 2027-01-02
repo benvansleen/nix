@@ -13,10 +13,15 @@
         cert-manager
         descheduler
         gateway
+        kata
         local-storage
         monitoring
         nginx
         opencode
+        opencode-preview
+        opencode-browser
+        opencode-dev
+        secret-proxy
         pihole
         searx
         tailscale-operator
@@ -41,6 +46,7 @@
         cert-manager.enable = true;
         descheduler.enable = true;
         gateway.enable = true;
+        kata.enable = true;
         monitoring.enable = true;
         monitoring.grafana.dashboards = {
           node-exporter-full = {
@@ -60,10 +66,7 @@
           };
         };
         nginx.enable = false;
-        opencode = {
-          enable = true;
-          homeDir = self.constants.users.ben.home;
-        };
+        opencode.enable = true;
         pihole.enable = true;
         searx.enable = true;
         tailscale-operator.enable = true;

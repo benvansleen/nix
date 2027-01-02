@@ -47,9 +47,13 @@
               }
             ];
           };
-          k3s.nodeLabels = [
-            "node.vansleen.dev/tier=performance"
-          ];
+          kata.enable = true;
+          k3s = {
+            opencode.enable = true;
+            nodeLabels = [
+              "node.vansleen.dev/tier=performance"
+            ];
+          };
           tailscale = {
             authKeyFile = if-using-sops config.sops.secrets.tailscale_authkey.path;
             tailscale-up-extra-args = [
@@ -59,6 +63,7 @@
             ];
           };
         };
+        boot.kernelModules = [ "kvm_intel" ];
         persist.enable = true;
 
         nix = {

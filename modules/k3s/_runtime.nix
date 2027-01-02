@@ -17,10 +17,23 @@
   shell ? false,
   certificates ? false,
   timezones ? false,
+  configFiles ? { },
 }:
 let
   inherit (pkgs) lib;
   exe = lib.escapeShellArg entrypoint;
+  # Keep strict ownership checks inside the read-only entrypoint mount.
+  installConfig = lib.concatStrings (
+    lib.mapAttrsToList (
+      relative: text:
+      assert lib.all (part: builtins.match "[a-zA-Z0-9_-][a-zA-Z0-9_.-]*" part != null) (
+        lib.splitString "/" relative
+      );
+      ''
+        install -Dm444 ${pkgs.writeText "runtime-config" text} "$out/config/${relative}"
+      ''
+    ) configFiles
+  );
   validId = id: builtins.isInt id && id > 0 && id < 4294967295;
   drop = user != null;
   identity = if drop then setupAccount else account;
@@ -84,6 +97,7 @@ pkgs.runCommand "${name}-entrypoint" { } ''
   test -f ${exe}
   test -x ${exe}
   mkdir "$out"
+  ${installConfig}
   ln -s ${launcher} "$out/run"
   ${lib.optionalString (identity != null) (
     let
@@ -102,27 +116,27 @@ pkgs.runCommand "${name}-entrypoint" { } ''
         ) "${account.name}:x:${uid}:${account.name}"}
       '';
     in
-    ''
+    /* sh */ ''
       mkdir "$out/etc"
       ln -s ${passwd} "$out/etc/passwd"
       ln -s ${groupFile} "$out/etc/group"
     ''
   )}
-  ${lib.optionalString (fhs != null) ''
+  ${lib.optionalString (fhs != null) /* sh */ ''
     ln -s ${root} "$out/fhs"
     ln -s fhs/usr/bin "$out/bin"
     test -x "$out/bin/sh"
     test -x "$out/fhs/usr/lib64/${builtins.baseNameOf pkgs.stdenv.cc.bintools.dynamicLinker}"
   ''}
-  ${lib.optionalString (shell && fhs == null) ''
+  ${lib.optionalString (shell && fhs == null) /* sh */ ''
     mkdir "$out/bin"
     ln -s ${pkgs.bash}/bin/bash "$out/bin/bash"
     ln -s bash "$out/bin/sh"
   ''}
-  ${lib.optionalString certificates ''
+  ${lib.optionalString certificates /* sh */ ''
     ln -s ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt "$out/ca-bundle.crt"
   ''}
-  ${lib.optionalString timezones ''
+  ${lib.optionalString timezones /* sh */ ''
     ln -s ${pkgs.tzdata}/share/zoneinfo "$out/zoneinfo"
   ''}
 ''

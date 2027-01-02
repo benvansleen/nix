@@ -8,6 +8,13 @@
 let
   # Based on rancher/local-path-provisioner v0.0.39 deploy/local-path-storage.yaml.
   namespace = "local-path-storage";
+  disposableRoot = "/var/lib/k3s-nix/disposable";
+  nodePaths = path: [
+    {
+      node = "DEFAULT_PATH_FOR_NON_LISTED_NODES";
+      paths = [ path ];
+    }
+  ];
   account = "local-path-provisioner-service-account";
   subjects = [
     {
@@ -106,7 +113,7 @@ in
   };
 
   flake = {
-    modules.kubernetes.local-storage = {
+    modules.kubernetes.local-storage = _: {
       applications.local-storage = {
         inherit namespace;
         createNamespace = true;
@@ -161,26 +168,38 @@ in
             reclaimPolicy = "Retain";
             volumeBindingMode = "WaitForFirstConsumer";
           };
+          storageClasses.local-disposable = {
+            metadata.annotations.defaultVolumeType = "local";
+            provisioner = "rancher.io/local-path";
+            reclaimPolicy = "Delete";
+            volumeBindingMode = "WaitForFirstConsumer";
+            # Refuse provisioning until the controller has loaded the new map.
+            parameters.nodePath = disposableRoot;
+          };
           configMaps.local-path-config.data = {
             "config.json" = builtins.toJSON {
-              nodePathMap = [
-                {
-                  node = "DEFAULT_PATH_FOR_NON_LISTED_NODES";
-                  # Already persisted on every node. Outside deployment GC roots.
-                  paths = [ "/var/lib/k3s-nix/storage" ];
-                }
-              ];
+              nodePathMap = [ ];
+              storageClassConfigs = {
+                local-persistent.nodePathMap = nodePaths "/var/lib/k3s-nix/storage";
+                local-disposable.nodePathMap = nodePaths disposableRoot;
+              };
             };
             setup = /* sh */ ''
               #!/bin/sh
               set -eu
               mkdir -p -m 0750 "$VOL_DIR"
             '';
-            # Retained data requires explicit administrative disposal.
+            # The helper mounts the volume's parent. Never remove retained
+            # volumes, even if an operator changes a PV's reclaim policy.
             teardown = /* sh */ ''
               #!/bin/sh
-              echo "Automatic volume deletion is disabled" >&2
-              exit 1
+              set -eu
+              case "$VOL_DIR" in
+                ${disposableRoot}/pvc-*_?*_?*) ;;
+                *) echo "Refusing to delete a non-disposable volume" >&2; exit 1 ;;
+              esac
+              test "''${VOL_DIR%/*}" = "${disposableRoot}"
+              rm -rf -- "$VOL_DIR"
             '';
             "helperPod.yaml" = builtins.toJSON {
               apiVersion = "v1";

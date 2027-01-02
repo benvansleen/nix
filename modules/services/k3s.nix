@@ -43,7 +43,7 @@
                   dataFromSops = mkOption {
                     type = attrsOf str;
                     default = { };
-                    description = "Kubernetes secret keys mapped to SOPS secret file paths.";
+                    description = "Secret keys mapped to SOPS files, preserving all bytes including final newlines.";
                   };
                 };
               });
@@ -179,30 +179,22 @@
                       script =
                         let
                           kubectl = lib.getExe pkgs.kubectl;
+                          namespaces = lib.unique (map (secret: secret.namespace) cfg.secrets);
                           applySecret =
                             secret:
                             let
-                              writeEnvFile = lib.concatStringsSep "\n" (
-                                lib.mapAttrsToList (key: path: ''
-                                  printf '%s=' ${lib.escapeShellArg key} >> "$env_file"
-                                  cat ${lib.escapeShellArg path} >> "$env_file"
-                                  printf '\n' >> "$env_file"
-                                '') secret.dataFromSops
+                              files = lib.escapeShellArgs (
+                                lib.mapAttrsToList (key: path: "--from-file=${key}=${path}") secret.dataFromSops
                               );
                             in
                             ''
-                              ${kubectl} create namespace ${lib.escapeShellArg secret.namespace} \
-                                --dry-run=client -o yaml | ${kubectl} apply --validate=false -f -
-
-                              env_file="$(${lib.getExe' pkgs.coreutils "mktemp"})"
-                              ${writeEnvFile}
                               ${kubectl} -n ${lib.escapeShellArg secret.namespace} create secret generic ${lib.escapeShellArg secret.name} \
-                                --from-env-file="$env_file" \
+                                ${files} \
                                 --dry-run=client -o yaml | ${kubectl} apply --validate=false -f -
-                              rm -f "$env_file"
                             '';
                         in
                         /* sh */ ''
+                          set -eo pipefail
                           for attempt in $(seq 1 60); do
                             if ${kubectl} get --raw=/readyz >/dev/null; then
                               break
@@ -213,6 +205,16 @@
                             fi
 
                             sleep 2
+                          done
+
+                          # Applying a bare Namespace erases nixidy's prune labels and
+                          # last-applied configuration. Only bootstrap missing ones.
+                          for ns in ${lib.escapeShellArgs namespaces}; do
+                            existing=$(${kubectl} get namespace "$ns" --ignore-not-found -o name)
+                            if [[ -z $existing ]]; then
+                              # A concurrent deploy may have created it since the GET.
+                              ${kubectl} create namespace "$ns" || ${kubectl} get namespace "$ns" -o name
+                            fi
                           done
 
                           ${lib.concatMapStringsSep "\n" applySecret cfg.secrets}
