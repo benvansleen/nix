@@ -333,10 +333,12 @@
     "type": "github",
     "owner": "anomalyco",
     "repo": "opencode",
-    "rev": "32db84ebf43ebc1ff76cfed6befc461e0f50f9cd",
-    "narHash": "sha256-jcGtDGWLOdQZ+iWYEICZUBtmm7jEPXtYMKZurtdXy4c=",
-    "lastModified": 1798577847,
-    "public": true
+    "rev": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+    "narHash": "sha256-sQaMx1kDdsgA6WiDwSWCKtsgCSXv9OT1Go6NlZ7Uoic=",
+    "lastModified": 1798527559,
+    "public": true,
+    "tag": "v2.7.0",
+    "version": "2.7.0"
   },
   "pkgs-by-name": {
     "type": "github",

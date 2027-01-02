@@ -123,6 +123,7 @@ url = "gh:benvansleen/nvim"
 
 [inputs.opencode]
 url = "gh:anomalyco/opencode"
+tag = "v{version}"
 
 [inputs.pkgs-by-name]
 url = "gh:drupol/pkgs-by-name-for-flake-parts"

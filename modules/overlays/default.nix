@@ -31,7 +31,10 @@ in
 {
   flake-file.inputs = {
     emacs-overlay.url = "gh:nix-community/emacs-overlay";
-    opencode.url = "gh:anomalyco/opencode";
+    opencode = {
+      url = "gh:anomalyco/opencode";
+      tag = "v{version}";
+    };
   };
 
   flake = {
