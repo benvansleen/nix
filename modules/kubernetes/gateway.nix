@@ -33,6 +33,7 @@
             "SecP256r1MLKEM768"
             "SecP384r1MLKEM1024"
           ];
+          traefikPodSpec = self.lib.performanceFavoredPodSpec { "app.kubernetes.io/name" = "traefik"; };
         in
         lib.mkIf cfg.enable {
           nixidy.applicationImports = [
@@ -48,7 +49,22 @@
 
             helm.releases.traefik = {
               chart = charts.traefik.traefik;
-              values = (self.lib.performanceFavoredPodSpec { "app.kubernetes.io/name" = "traefik"; }) // {
+              values = traefikPodSpec // {
+                # The ScheduleAnyway topology spread in
+                # performanceFavoredPodSpec is only a scoring preference —
+                # both replicas landed on desktop after rollout. Require
+                # anti-affinity so replicas never share a node; with one
+                # node up, the second replica stays pending by design.
+                affinity = traefikPodSpec.affinity // {
+                  podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
+                    {
+                      topologyKey = "kubernetes.io/hostname";
+                      labelSelector.matchLabels = {
+                        "app.kubernetes.io/name" = "traefik";
+                      };
+                    }
+                  ];
+                };
                 # Drop (rather than reject) headers whose names alias
                 # Traefik-managed headers (e.g. X_Auth_User), so
                 # backends deriving variable names from header names
